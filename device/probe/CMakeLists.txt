@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(epaper_probe LANGUAGES CXX)
+find_package(Qt6 REQUIRED COMPONENTS Core)
+add_executable(epaper_probe probe.cpp)
+set(EPAPER_LIB "$ENV{SDKTARGETSYSROOT}/usr/lib/plugins/scenegraph/libqsgepaper.so")
+target_link_libraries(epaper_probe PRIVATE Qt6::Core ${EPAPER_LIB})
+set_target_properties(epaper_probe PROPERTIES BUILD_RPATH "/usr/lib/plugins/scenegraph")

@@ -1,0 +1,70 @@
+# remlink wire protocol (v1)
+
+The protocol between a program on the PC and `remlink-agent` (the reMarkable). It runs over the stdin and stdout of one SSH session:
+`ssh root@10.11.99.1 /home/root/remlink/run.sh`. The agent's stdout carries only frames, and its logs go to stderr.
+
+All integers are little-endian. Every frame is:
+
+```
+u32 len      number of bytes after this field (type + payload), at most 16 MiB
+u8  type
+...payload   len - 1 bytes
+```
+
+Unknown frame types are skipped, using `len`.
+
+## Device -> PC
+
+### 0x01 HELLO, sent once at startup
+| field | type | notes |
+|---|---|---|
+| magic | 4 bytes | `RMKD` |
+| proto | u8 | 1 |
+| width | u16 | screen width in pixels (1404) |
+| height | u16 | screen height in pixels (1872) |
+| fw | u8 len + bytes | firmware version, e.g. `3.29.1.0` |
+| agent | u8 len + bytes | agent version, e.g. `0.1.0` |
+
+### 0x02 PEN, a batch of samples
+`u16 count`, then `count` samples of 16 bytes each:
+
+| field | type | notes |
+|---|---|---|
+| t | u32 | ms since the agent started (monotonic) |
+| x | u16 | screen x in 1/16 pixel (0 .. 1404*16) |
+| y | u16 | screen y in 1/16 pixel (0 .. 1872*16) |
+| pressure | u16 | 0 .. 4095 |
+| tiltX | i16 | -9000 .. 9000 |
+| tiltY | i16 | -9000 .. 9000 |
+| distance | u8 | hover distance, 0 .. 255 |
+| flags | u8 | bit0 touching, bit1 eraser, bit2 in range, bit3 side button |
+
+A stroke is a run of samples with `touching` set. A sample with `in range` cleared means the pen left the hover area.
+
+### 0x03 ACK
+`u32 seq`: an `IMAGE` with this `seq` has been applied to the screen.
+
+## PC -> device
+
+### 0x81 IMAGE, replace a rectangle of the screen
+| field | type | notes |
+|---|---|---|
+| seq | u32 | echoed back in ACK |
+| x, y, w, h | u16 x4 | target rect in screen pixels, clipped to the screen |
+| encoding | u8 | 0 = raw, 1 = zlib (RFC 1950, as produced by `CompressionStream("deflate")`) |
+| waveform | u8 | 0 = auto (reserved for refresh-mode hints) |
+| data | rest | `w*h` bytes of 8-bit gray, row-major (0 = black, 255 = white), encoded as given |
+
+### 0x82 CLEAR
+`u8 waveform`. Fills the screen with white.
+
+### 0x83 SET_INK
+`u8 on`. When on (the default), the agent draws pen strokes itself for low latency. When off, it only reports them, and the PC is the only one that paints.
+
+### 0x84 BYE
+The agent exits, and `run.sh` restarts the stock UI.
+
+### 0x85 PING
+No payload. The PC sends one every 2 s. After the first PING, the agent exits once 10 s pass without one. A link that dies silently (WiFi lost, PC asleep) never gives the agent EOF on stdin, so this is how it notices.
+
+When stdin reaches EOF (the PC side quit or the link dropped), the agent exits the same way.

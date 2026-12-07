@@ -1,0 +1,26 @@
+{
+  "name": "remlink",
+  "version": "0.1.0",
+  "description": "Use a reMarkable 2 as a pen tablet and second screen: an on-device agent, its wire protocol, and a host-side client.",
+  "type": "module",
+  "private": true,
+  "exports": {
+    "./protocol": "./src/protocol.ts",
+    "./link": "./src/link.ts",
+    "./strokes": "./src/strokes.ts",
+    "./pixels": "./src/pixels.ts",
+    "./gray-zlib": "./src/gray-zlib.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "check": "tsc -p .",
+    "device:sdk": "sh device/sdk.sh",
+    "device:build": "sh device/build.sh",
+    "device:deploy": "sh device/deploy.sh",
+    "device:client": "bun device/tools/client.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "typescript": "^7"
+  }
+}

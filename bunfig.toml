@@ -1,0 +1,3 @@
+[test]
+# Only test/: device/sdk/ holds a 1.4 GB toolchain not worth scanning.
+root = "test"

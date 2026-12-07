@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.16)
+project(remlink_agent VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(Qt6 REQUIRED COMPONENTS Gui Quick)
+find_package(ZLIB REQUIRED)
+qt_standard_project_setup(REQUIRES 6.5)
+
+qt_add_executable(remlink-agent
+    src/main.cpp
+    src/Wire.cpp
+    src/PenReader.cpp
+    src/InkCanvas.cpp
+    src/EpaperMode.cpp
+    src/InputGrab.cpp
+    src/XochitlScreen.cpp
+)
+target_compile_definitions(remlink-agent PRIVATE AGENT_VERSION="${PROJECT_VERSION}")
+target_compile_options(remlink-agent PRIVATE -Wall -Wextra)
+target_link_libraries(remlink-agent PRIVATE Qt6::Gui Qt6::Quick ZLIB::ZLIB ${CMAKE_DL_LIBS})

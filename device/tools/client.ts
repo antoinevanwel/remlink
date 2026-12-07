@@ -1,0 +1,151 @@
+// Test client for remlink-agent:
+//   bun device/tools/client.ts [host] [--demo SECONDS] [--env NAME=VALUE ...]
+// host: an SSH destination, else $REMLINK_HOST, else the USB address.
+// Starts the agent over SSH, prints HELLO and one line per pen stroke.
+// Interactive keys (type + Enter): p = test pattern, r = a rectangle (a
+// partial update, sent raw), c = clear, i = toggle local ink, q = quit (BYE). --demo sends the pattern, logs
+// strokes for SECONDS, then quits on its own.
+import { deflateSync } from "node:zlib"
+import {
+  ENCODING,
+  FrameDecoder,
+  encodeBye,
+  encodeClear,
+  encodeImage,
+  encodeSetInk,
+  type PenSample,
+} from "../../src/protocol.ts"
+
+let args = process.argv.slice(2)
+let demoIdx = args.indexOf("--demo")
+let demoSeconds = demoIdx >= 0 ? Number(args[demoIdx + 1] ?? 20) : 0
+if (demoIdx >= 0) args.splice(demoIdx, 2)
+let env: string[] = []
+for (let i = args.indexOf("--env"); i >= 0; i = args.indexOf("--env")) env.push(...args.splice(i, 2).slice(1))
+let host = args[0] ?? process.env.REMLINK_HOST ?? "root@10.11.99.1"
+// ssh hands its arguments to the remote shell as one command line.
+let shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
+
+let proc = Bun.spawn(["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=2", host, ...(env.length ? ["env", ...env.map(shellQuote)] : []), "/home/root/remlink/run.sh"], {
+  stdin: "pipe",
+  stdout: "pipe",
+  stderr: "pipe",
+})
+
+let screen = { width: 1404, height: 1872 }
+let seq = 0
+let sentAt = new Map<number, number>()
+let ink = true
+
+function send(bytes: Uint8Array) {
+  proc.stdin.write(bytes)
+  proc.stdin.flush()
+}
+
+/** White page, a border, black squares in the corners, gray bars in the middle. */
+function testPattern(w: number, h: number): Uint8Array {
+  let g = new Uint8Array(w * h).fill(255)
+  let fill = (x0: number, y0: number, x1: number, y1: number, v: number) => {
+    for (let y = y0; y < y1; y++) g.fill(v, y * w + x0, y * w + x1)
+  }
+  fill(20, 20, w - 20, 24, 0)
+  fill(20, h - 24, w - 20, h - 20, 0)
+  fill(20, 20, 24, h - 20, 0)
+  fill(w - 24, 20, w - 20, h - 20, 0)
+  let s = 80
+  for (let [x, y] of [[40, 40], [w - 40 - s, 40], [40, h - 40 - s], [w - 40 - s, h - 40 - s]]) fill(x, y, x + s, y + s, 0)
+  let bars = 16, bw = Math.floor((w - 200) / bars)
+  for (let i = 0; i < bars; i++) fill(100 + i * bw, h / 2 - 60, 100 + (i + 1) * bw, h / 2 + 60, Math.round((i * 255) / (bars - 1)))
+  return g
+}
+
+function sendPattern() {
+  let { width: w, height: h } = screen
+  let raw = testPattern(w, h)
+  let z = deflateSync(raw)
+  let s = ++seq
+  sentAt.set(s, performance.now())
+  send(encodeImage(s, { x: 0, y: 0, w, h }, z, ENCODING.ZLIB))
+  console.log(`> IMAGE #${s} ${w}x${h}: ${raw.length} bytes raw, ${z.length} zlib`)
+}
+
+let rects = 0
+/** A 400x300 box (gray ramp, black border) at a new spot each time: only that rectangle refreshes. */
+function sendRect() {
+  let w = 400, h = 300
+  let x = 100 + ((rects * 230) % (screen.width - w - 200))
+  let y = 150 + ((rects * 370) % (screen.height - h - 300))
+  rects++
+  let g = new Uint8Array(w * h)
+  for (let r = 0; r < h; r++)
+    for (let c = 0; c < w; c++) g[r * w + c] = r < 6 || r >= h - 6 || c < 6 || c >= w - 6 ? 0 : Math.round((c / (w - 1)) * 255)
+  let s = ++seq
+  sentAt.set(s, performance.now())
+  send(encodeImage(s, { x, y, w, h }, g, ENCODING.RAW))
+  console.log(`> IMAGE #${s} rect ${w}x${h} at ${x},${y}: ${g.length} bytes raw`)
+}
+
+let stroke: { start: PenSample; last: PenSample; n: number; maxP: number } | null = null
+let strokes = 0
+function onPen(s: PenSample) {
+  if (s.touching) {
+    if (!stroke) stroke = { start: s, last: s, n: 0, maxP: 0 }
+    stroke.last = s
+    stroke.n++
+    stroke.maxP = Math.max(stroke.maxP, s.pressure)
+  } else if (stroke) {
+    let { start, last, n, maxP } = stroke
+    let f = (p: PenSample) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
+    console.log(
+      `stroke ${++strokes}${start.eraser ? " [eraser]" : ""}: ${f(start)} -> ${f(last)}, ${n} samples, ` +
+        `${last.t - start.t} ms, max pressure ${maxP.toFixed(2)}, tilt ${last.tiltX}/${last.tiltY}`,
+    )
+    stroke = null
+  }
+}
+
+let decoder = new FrameDecoder()
+let helloSeen = Promise.withResolvers<void>()
+;(async () => {
+  for await (let chunk of proc.stdout) {
+    for (let f of decoder.push(chunk)) {
+      if (f.type === "hello") {
+        screen = { width: f.width, height: f.height }
+        console.log(`< HELLO proto ${f.proto}, screen ${f.width}x${f.height}, firmware ${f.firmware}, agent ${f.agent}`)
+        helloSeen.resolve()
+      } else if (f.type === "pen") {
+        for (let s of f.samples) onPen(s)
+      } else if (f.type === "ack") {
+        let t0 = sentAt.get(f.seq)
+        console.log(`< ACK #${f.seq}${t0 ? ` after ${Math.round(performance.now() - t0)} ms` : ""}`)
+      }
+    }
+  }
+})()
+;(async () => {
+  for await (let chunk of proc.stderr) process.stderr.write(`[agent] ${new TextDecoder().decode(chunk)}`)
+})()
+
+proc.exited.then(code => {
+  console.log(`agent session ended (exit ${code})`)
+  // Let stdout drain before exiting; an immediate exit can drop buffered lines.
+  setTimeout(() => process.exit(0), 100)
+})
+
+await helloSeen.promise
+if (demoSeconds > 0) {
+  sendPattern()
+  console.log(`demo: draw on the tablet for ${demoSeconds} s ...`)
+  await Bun.sleep(demoSeconds * 1000)
+  send(encodeBye())
+} else {
+  console.log("keys: p = test pattern, r = rectangle, c = clear, i = toggle ink, q = quit")
+  for await (let line of console) {
+    let k = line.trim()
+    if (k === "p") sendPattern()
+    else if (k === "r") sendRect()
+    else if (k === "c") send(encodeClear())
+    else if (k === "i") send(encodeSetInk((ink = !ink))), console.log(`ink ${ink ? "on" : "off"}`)
+    else if (k === "q") send(encodeBye())
+  }
+}
