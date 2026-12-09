@@ -66,15 +66,16 @@ void InkCanvas::penSample(const PenSample &s) {
     m_last = p;
 }
 
-void InkCanvas::blit(const QRect &rect, const QByteArray &gray) {
+bool InkCanvas::blit(const QRect &rect, const QByteArray &gray) {
     QRect dst = rect & m_image.rect();
-    if (dst.isEmpty()) return;
+    if (dst.isEmpty()) return false;
     const int srcStride = rect.width();
     for (int y = dst.top(); y <= dst.bottom(); ++y) {
         const char *src = gray.constData() + qsizetype(y - rect.top()) * srcStride + (dst.left() - rect.left());
         std::memcpy(m_image.scanLine(y) + dst.left(), src, size_t(dst.width()));
     }
     markDirty(dst);
+    return true;
 }
 
 void InkCanvas::showImage(const QImage &gray) {

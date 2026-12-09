@@ -158,6 +158,7 @@ void Wire::handleFrame(uint8_t type, const char *p, uint32_t n) {
         uint32_t seq = getU32(p);
         QRect rect(getU16(p + 4), getU16(p + 6), getU16(p + 8), getU16(p + 10));
         uint8_t encoding = uint8_t(p[12]);
+        uint8_t waveform = uint8_t(p[13]);
         const char *data = p + 14;
         uint32_t dataLen = n - 14;
         qsizetype expected = qsizetype(rect.width()) * rect.height();
@@ -185,7 +186,7 @@ void Wire::handleFrame(uint8_t type, const char *p, uint32_t n) {
             qWarning() << "Wire: IMAGE unknown encoding" << encoding;
             break;
         }
-        emit image(seq, rect, gray);
+        emit image(seq, rect, gray, waveform);
         break;
     }
     case proto::kClear: emit clear(); break;

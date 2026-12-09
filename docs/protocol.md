@@ -42,7 +42,7 @@ Unknown frame types are skipped, using `len`.
 A stroke is a run of samples with `touching` set. A sample with `in range` cleared means the pen left the hover area.
 
 ### 0x03 ACK
-`u32 seq`: an `IMAGE` with this `seq` has been applied to the screen.
+`u32 seq`: an `IMAGE` with this `seq` has been drawn: a frame carrying it has gone to the panel. Sending the next image on the ACK paces the PC to the panel.
 
 ## PC -> device
 
@@ -52,7 +52,7 @@ A stroke is a run of samples with `touching` set. A sample with `in range` clear
 | seq | u32 | echoed back in ACK |
 | x, y, w, h | u16 x4 | target rect in screen pixels, clipped to the screen |
 | encoding | u8 | 0 = raw, 1 = zlib (RFC 1950, as produced by `CompressionStream("deflate")`) |
-| waveform | u8 | 0 = auto (reserved for refresh-mode hints) |
+| waveform | u8 | how the rect is refreshed: 0 = auto (grays); 1 = animation, 2 = mono, 3 = pen, fast black/white screen modes the rect stays in while images keep coming, back to grays about 1 s after the last one. A hint: an agent started with `REMLINK_PEN_STRATEGY=off` refreshes every image in grays |
 | data | rest | `w*h` bytes of 8-bit gray, row-major (0 = black, 255 = white), encoded as given |
 
 ### 0x82 CLEAR

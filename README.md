@@ -20,11 +20,13 @@ Bun, Node or any runtime that has them.
 - `docs/protocol.md`: the wire protocol, binary and length-prefixed, over
   the SSH session's stdin and stdout.
 - `src/`, the host side, one module per export:
-  - `remlink/protocol`: frame encoders, `FrameDecoder`, and gray
-    conversion helpers.
+  - `remlink/protocol`: frame encoders, `FrameDecoder`, the `ENCODING` and
+    `WAVEFORM` constants, and gray conversion helpers.
   - `remlink/link`: `createLink`, a session with reconnects and host
     fallback, status listeners, `onPen`, `onHello`, `sendImage` (any
-    rectangle of the screen; resolves on ACK), `sendPage` (the whole screen)
+    rectangle of the screen, with an optional fast `WAVEFORM` for video or
+    animation; resolves once the panel has shown it, so awaiting it paces
+    the sender to the panel), `sendPage` (the whole screen)
     and `clear`, then `disconnect` (asks the agent to quit, which restores
     the tablet's UI) or `dispose` (kills it at once, for teardown). You
     supply `spawn(args)`, which starts `ssh` and returns its stdin, stdout
@@ -102,7 +104,8 @@ client's `--env`):
 
 - `REMLINK_PEN_STRATEGY`: how ink switches the e-paper to its fast pen mode,
   `item` (default), `global` or `off` (see `device/src/EpaperMode.h`).
-  `REMLINK_NO_PEN_MODE` set means `off`.
+  `REMLINK_NO_PEN_MODE` set means `off`. `off` also ignores the IMAGE
+  waveform: every image is refreshed in grays.
 - `REMLINK_PEN_DEVICE`: the pen's input device (default `/dev/input/event1`).
 - `REMLINK_PEN_MAP`: how the digitizer axes map to screen x,y, two of `u`,
   `v`, `1-u`, `1-v` (default `v,1-u`, the rM2's).

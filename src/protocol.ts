@@ -19,6 +19,15 @@ export const MAX_PRESSURE = 4095
 export const ENCODING = { RAW: 0, ZLIB: 1 } as const
 export type Encoding = (typeof ENCODING)[keyof typeof ENCODING]
 
+/**
+ * How an IMAGE's rect is refreshed. AUTO: the default grays refresh. The
+ * others put the rect in that fast black/white screen mode while images
+ * keep coming (video, animation), and back to grays about a second after
+ * the last one, which clears the ghosting they leave.
+ */
+export const WAVEFORM = { AUTO: 0, ANIMATION: 1, MONO: 2, PEN: 3 } as const
+export type Waveform = (typeof WAVEFORM)[keyof typeof WAVEFORM]
+
 /** A rectangle of the screen, in screen pixels. */
 export type Rect = { x: number; y: number; w: number; h: number }
 
@@ -150,6 +159,7 @@ export function encodeImage(
   rect: Rect,
   data: Uint8Array,
   encoding: Encoding = ENCODING.RAW,
+  waveform: Waveform = WAVEFORM.AUTO,
 ): Uint8Array {
   let { bytes, view, payload: o } = frame(FRAME.IMAGE, 14 + data.length)
   view.setUint32(o, seq, true)
@@ -158,7 +168,7 @@ export function encodeImage(
   view.setUint16(o + 8, rect.w, true)
   view.setUint16(o + 10, rect.h, true)
   bytes[o + 12] = encoding
-  bytes[o + 13] = 0
+  bytes[o + 13] = waveform
   bytes.set(data, o + 14)
   return bytes
 }

@@ -28,7 +28,7 @@ public:
 
 signals:
     // `gray` holds w*h bytes of 8-bit gray for `rect` (already decoded).
-    void image(uint32_t seq, const QRect &rect, const QByteArray &gray);
+    void image(uint32_t seq, const QRect &rect, const QByteArray &gray, uint8_t waveform);
     void clear();
     void setInk(bool on);
     void bye();

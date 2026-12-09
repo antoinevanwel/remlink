@@ -9,6 +9,8 @@
 #include "protocol.h"
 
 #include <QFile>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QGuiApplication>
 #include <QQuickWindow>
 #include <QScreen>
@@ -133,9 +135,65 @@ int main(int argc, char *argv[]) {
         }
     });
 
-    QObject::connect(&wire, &Wire::image, [&](uint32_t seq, const QRect &rect, const QByteArray &gray) {
-        canvas.blit(rect, gray);
-        wire.sendAck(seq);
+    // An image is ACKed once a frame that carries it has been swapped to the
+    // panel, not when it is copied in: the PC then sends at the pace the
+    // panel takes them instead of queueing frames it never shows. A frame
+    // already in flight when the image arrives does not carry it, only one
+    // synchronized after it. Both signals come from the render thread (the
+    // GUI thread is blocked for the sync), hence the lock.
+    struct AckQueue {
+        QMutex lock;
+        QVector<uint32_t> pending;  // copied in, not yet in a synchronized frame
+        QVector<uint32_t> synced;   // in the frame being rendered
+    };
+    auto acks = std::make_shared<AckQueue>();
+    auto sendAcks = [&wire](const QVector<uint32_t> &seqs) {
+        for (uint32_t seq : seqs) wire.sendAck(seq);
+    };
+    QObject::connect(&window, &QQuickWindow::afterSynchronizing, &app, [acks] {
+        QMutexLocker l(&acks->lock);
+        acks->synced += acks->pending;
+        acks->pending.clear();
+    }, Qt::DirectConnection);
+    QObject::connect(&window, &QQuickWindow::frameSwapped, &app, [&wire, acks, sendAcks] {
+        QVector<uint32_t> done;
+        {
+            QMutexLocker l(&acks->lock);
+            done.swap(acks->synced);
+        }
+        if (!done.isEmpty())
+            QMetaObject::invokeMethod(&wire, [sendAcks, done] { sendAcks(done); }, Qt::QueuedConnection);
+    }, Qt::DirectConnection);
+    // Should a frame never come, the PC would wait on its ACK for ever: after
+    // a second without one, ACK whatever is queued.
+    QTimer ackWatchdog;
+    ackWatchdog.setSingleShot(true);
+    ackWatchdog.setInterval(1000);
+    QObject::connect(&ackWatchdog, &QTimer::timeout, [acks, sendAcks] {
+        QVector<uint32_t> late;
+        {
+            QMutexLocker l(&acks->lock);
+            late = acks->synced + acks->pending;
+            acks->synced.clear();
+            acks->pending.clear();
+        }
+        if (!late.isEmpty()) {
+            qWarning() << "remlink-agent: no frame for" << late.size() << "image(s) in 1 s, ACKing anyway";
+            sendAcks(late);
+        }
+    });
+
+    QObject::connect(&wire, &Wire::image, [&, acks](uint32_t seq, const QRect &rect, const QByteArray &gray, uint8_t waveform) {
+        epaperMode.fastImage(rect, waveform);
+        if (!canvas.blit(rect, gray)) {
+            wire.sendAck(seq);  // nothing of it on screen: no frame will carry it
+            return;
+        }
+        {
+            QMutexLocker l(&acks->lock);
+            acks->pending.append(seq);
+        }
+        ackWatchdog.start();
     });
     QObject::connect(&wire, &Wire::clear, [&] { canvas.clearAll(); });
     QObject::connect(&wire, &Wire::setInk, [&](bool on) { canvas.setInk(on); });

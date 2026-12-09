@@ -1,4 +1,5 @@
 #include "EpaperMode.h"
+#include "protocol.h"
 
 #include <QDebug>
 #include <QMetaProperty>
@@ -12,6 +13,10 @@
 
 namespace {
 constexpr int kModePen = 0;
+constexpr int kModeMono = 1;
+constexpr int kModeAnimation = 2;
+// How long after the last fast image the rect goes back to the idle mode.
+constexpr int kFastIdleMs = 1200;
 constexpr const char *kLib = "/usr/lib/plugins/scenegraph/libqsgepaper.so";
 // EPScreenModeItem's size is not public. QQuickItem is a vtable pointer and a
 // d-pointer; the subclass adds a few fields. 4 KiB is far more than enough.
@@ -33,6 +38,80 @@ EpaperMode::EpaperMode(QQuickWindow *window, QObject *parent) : QObject(parent),
         qInfo() << "EpaperMode: pen mode off";
     }
     connect(window, &QQuickWindow::frameSwapped, this, &EpaperMode::onFrameSwapped, Qt::QueuedConnection);
+    m_fastIdle.setSingleShot(true);
+    m_fastIdle.setInterval(kFastIdleMs);
+    connect(&m_fastIdle, &QTimer::timeout, this, [this] {
+        if (!m_fastItem || m_fastMode < 0) return;
+        m_fastItem->setProperty("mode", m_idleMode);
+        m_fastMode = -1;
+    });
+}
+
+bool EpaperMode::resolveCtor() {
+    if (m_ctor) return true;
+    if (m_ctorTried) return false;
+    m_ctorTried = true;
+    // RTLD_NOLOAD: only the copy Qt already loaded, never a second instance.
+    void *lib = dlopen(kLib, RTLD_NOW | RTLD_NOLOAD);
+    if (!lib) {
+        qWarning() << "EpaperMode: epaper backend not loaded:" << dlerror();
+        return false;
+    }
+    m_ctor = reinterpret_cast<void (*)(void *, QQuickItem *)>(dlsym(lib, "_ZN16EPScreenModeItemC1EP10QQuickItem"));
+    if (!m_ctor) qWarning() << "EpaperMode: no EPScreenModeItem constructor";
+    return m_ctor != nullptr;
+}
+
+QQuickItem *EpaperMode::newItem() {
+    if (m_classMismatch || !resolveCtor()) return nullptr;
+    void *mem = ::operator new(kItemStorage);
+    std::memset(mem, 0, kItemStorage);
+    m_ctor(mem, m_window->contentItem());
+    // Single inheritance from QQuickItem: the object starts with it.
+    auto *item = static_cast<QQuickItem *>(mem);
+    if (qstrcmp(item->metaObject()->className(), "EPScreenModeItem") != 0) {
+        qWarning() << "EpaperMode: unexpected class" << item->metaObject()->className()
+                   << "- no screen mode items from now on";
+        // Leak the storage rather than touch an object we do not understand,
+        // and never build another: the next one would be the same.
+        m_classMismatch = true;
+        return nullptr;
+    }
+    return item;
+}
+
+void EpaperMode::fastImage(const QRect &imageRect, uint8_t waveform) {
+    if (m_strategy == Off) return;
+    // Only the on-screen part: an item off the screen would refresh nothing
+    // but still cost a mode change.
+    const QRect rect = imageRect & QRect(0, 0, m_window->width(), m_window->height());
+    if (rect.isEmpty()) return;
+    int mode = waveform == proto::kWaveformAnimation ? kModeAnimation
+             : waveform == proto::kWaveformMono      ? kModeMono
+             : waveform == proto::kWaveformPen       ? kModePen
+                                                     : -1;
+    if (mode < 0) return;
+    if (!m_fastItem) {
+        m_fastItem = newItem();
+        if (!m_fastItem) return;
+        bool ok = false;
+        int idle = m_fastItem->property("mode").toInt(&ok);
+        if (ok && m_tiles.isEmpty()) m_idleMode = idle;
+        qInfo() << "EpaperMode: fast images, idle mode" << m_idleMode;
+    }
+    // A move, a resize or a mode change refreshes the item's whole area: do
+    // them only when the rect or the mode changes, not per image.
+    if (rect != m_fastRect) {
+        m_fastItem->setPosition(rect.topLeft());
+        m_fastItem->setSize(rect.size());
+        m_fastRect = rect;
+    }
+    if (mode != m_fastMode) {
+        m_fastItem->setProperty("mode", mode);
+        m_fastMode = mode;
+        qInfo() << "EpaperMode: fast mode" << mode << "for" << rect;
+    }
+    m_fastIdle.start();
 }
 
 bool EpaperMode::resolve() {
@@ -44,7 +123,7 @@ bool EpaperMode::resolve() {
         qWarning() << "EpaperMode: epaper backend not loaded, no pen mode:" << dlerror();
         return false;
     }
-    m_available = m_strategy == Item ? resolveItem(lib) : resolveGlobal(lib);
+    m_available = m_strategy == Item ? resolveItem() : resolveGlobal(lib);
     if (!m_available && m_strategy == Item) {
         qWarning() << "EpaperMode: item strategy unavailable, falling back to global";
         m_strategy = Global;
@@ -54,9 +133,8 @@ bool EpaperMode::resolve() {
     return m_available;
 }
 
-bool EpaperMode::resolveItem(void *lib) {
-    m_ctor = reinterpret_cast<void (*)(void *, QQuickItem *)>(dlsym(lib, "_ZN16EPScreenModeItemC1EP10QQuickItem"));
-    if (!m_ctor) return false;
+bool EpaperMode::resolveItem() {
+    if (!resolveCtor()) return false;
     // Probe with the first tile; it also tells the idle mode.
     QQuickItem *first = tile(0);
     if (!first) return false;
@@ -69,15 +147,8 @@ bool EpaperMode::resolveItem(void *lib) {
 
 QQuickItem *EpaperMode::tile(int key) {
     if (QQuickItem *t = m_tiles.value(key)) return t;
-    void *mem = ::operator new(kItemStorage);
-    std::memset(mem, 0, kItemStorage);
-    m_ctor(mem, m_window->contentItem());
-    // Single inheritance from QQuickItem: the object starts with it.
-    auto *item = static_cast<QQuickItem *>(mem);
-    if (qstrcmp(item->metaObject()->className(), "EPScreenModeItem") != 0) {
-        qWarning() << "EpaperMode: unexpected class" << item->metaObject()->className();
-        return nullptr;  // leak the storage rather than touch an object we do not understand
-    }
+    QQuickItem *item = newItem();
+    if (!item) return nullptr;
     int cols = (m_window->width() + kTile - 1) / kTile;
     item->setPosition(QPointF((key % cols) * kTile, (key / cols) * kTile));
     item->setSize(QSizeF(kTile, kTile));

@@ -32,4 +32,12 @@ constexpr int kSubpixel = 16;  // PEN x/y are in 1/16 screen pixel
 constexpr uint8_t kEncodingRaw = 0;
 constexpr uint8_t kEncodingZlib = 1;
 
+// IMAGE waveform: how the rect is refreshed. Auto is the default grays
+// refresh; the others put the rect in that fast black/white screen mode
+// while images keep coming (EpaperMode::fastImage).
+constexpr uint8_t kWaveformAuto = 0;
+constexpr uint8_t kWaveformAnimation = 1;
+constexpr uint8_t kWaveformMono = 2;
+constexpr uint8_t kWaveformPen = 3;
+
 }  // namespace proto

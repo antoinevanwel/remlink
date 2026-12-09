@@ -1,6 +1,6 @@
 {
   "name": "remlink",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Use a reMarkable 2 as a pen tablet and second screen: an on-device agent, its wire protocol, and a host-side client.",
   "type": "module",
   "private": true,

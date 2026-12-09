@@ -19,14 +19,22 @@
 //     stroke and nothing else is touched.
 //   global - EPFramebuffer::pushGlobalScreenMode / popGlobalScreenMode.
 //     Refreshes the whole screen at every push and pop.
-//   off - never leave the default mode.
+//   off - never leave the default mode, for strokes or images.
+//
+// Images sent with a fast waveform (protocol IMAGE, fastImage()) put their
+// on-screen rect in that mode (whatever the strategy, except off) through one more such item, kept where it is while the
+// rect stays the same; after kFastIdleMs without one it goes back to the
+// idle mode, which refreshes the rect once in grays and clears the ghosting
+// the fast modes leave.
 // Symbols are looked up at runtime in the copy Qt loaded as its scene graph
 // backend, so a firmware that renames them costs only the fast mode.
 #pragma once
 
 #include <QHash>
 #include <QObject>
+#include <QRect>
 #include <QRectF>
+#include <QTimer>
 #include <QVector>
 
 class QQuickItem;
@@ -42,11 +50,19 @@ public:
     // pen lifts.
     void penSample(bool touching, QPointF pos);
 
+    // Call before drawing an image into `rect` with a protocol waveform:
+    // Auto leaves the screen mode alone, the others switch the rect to
+    // that fast mode until images stop coming. `rect` is clipped to the
+    // screen; nothing happens with the off strategy.
+    void fastImage(const QRect &rect, uint8_t waveform);
+
 private:
     enum Strategy { Off, Item, Global };
 
     bool resolve();
-    bool resolveItem(void *lib);
+    bool resolveCtor();
+    QQuickItem *newItem();
+    bool resolveItem();
     bool resolveGlobal(void *lib);
     void enter(QPointF pos);
     void cover(QPointF pos);
@@ -59,6 +75,8 @@ private:
     bool m_resolved = false, m_available = false;
     // item strategy
     void (*m_ctor)(void *, QQuickItem *) = nullptr;
+    bool m_ctorTried = false;
+    bool m_classMismatch = false;  // the constructor built something else: build no more
     QHash<int, QQuickItem *> m_tiles;  // key: row * kCols + col
     QVector<int> m_penTiles;           // tiles in Pen mode during this stroke
     int m_idleMode = 3;  // restored after a stroke; read from the first tile
@@ -66,6 +84,12 @@ private:
     void *m_fb = nullptr;
     void (*m_push)(void *, int) = nullptr;
     void (*m_pop)(void *) = nullptr;
+
+    // fast images
+    QQuickItem *m_fastItem = nullptr;
+    QRect m_fastRect;
+    int m_fastMode = -1;  // the mode m_fastItem is in; -1 idle
+    QTimer m_fastIdle;
 
     bool m_active = false, m_leavePending = false;
     int m_framesSinceLift = 0;

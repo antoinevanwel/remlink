@@ -6,7 +6,7 @@
 // The caller supplies `spawn`, which starts `ssh` with the given arguments;
 // status changes go to onStatus listeners.
 
-import { FrameDecoder, encodeBye, encodeClear, encodeImage, encodePing, ENCODING, type Encoding, type Hello, type PenSample, type Rect } from "./protocol.ts"
+import { FrameDecoder, encodeBye, encodeClear, encodeImage, encodePing, ENCODING, WAVEFORM, type Encoding, type Waveform, type Hello, type PenSample, type Rect } from "./protocol.ts"
 
 /** A running `ssh` child process, as the host runtime spawns it. */
 export interface AgentProcess {
@@ -175,12 +175,12 @@ export function createLink(options: LinkOptions) {
   /**
    * Replaces `rect` of the screen with `data` (w*h bytes of 8-bit gray, 0
    * black, 255 white, encoded as `encoding` says) and resolves when the
-   * tablet has applied it. Only that rectangle is refreshed.
+   * tablet has drawn it. Only that rectangle is refreshed, with `waveform`.
    */
-  async function sendImage(rect: Rect, data: Uint8Array, encoding: Encoding): Promise<void> {
+  async function sendImage(rect: Rect, data: Uint8Array, encoding: Encoding, waveform: Waveform = WAVEFORM.AUTO): Promise<void> {
     let s = ++seq
     let applied = new Promise<void>(resolve => acks.set(s, resolve))
-    await send(encodeImage(s, rect, data, encoding))
+    await send(encodeImage(s, rect, data, encoding, waveform))
     await applied
   }
 
@@ -222,7 +222,7 @@ export function createLink(options: LinkOptions) {
     },
     clear: () => send(encodeClear()),
     sendImage,
-    /** Sends a full-screen page (zlib gray) and resolves when the tablet has applied it. */
+    /** Sends a full-screen page (zlib gray) and resolves when the tablet has drawn it. */
     sendPage: (zlibGray: Uint8Array, width: number, height: number) =>
       sendImage({ x: 0, y: 0, w: width, h: height }, zlibGray, ENCODING.ZLIB),
   }

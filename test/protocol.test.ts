@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test"
-import { FrameDecoder, encodeImage, rgbaToGray, rotateGrayCounterClockwise, ENCODING, FRAME } from "../src/protocol.ts"
+import { FrameDecoder, encodeImage, rgbaToGray, rotateGrayCounterClockwise, ENCODING, FRAME, WAVEFORM } from "../src/protocol.ts"
 import { StrokeBuilder, ERASER_WIDTH, type Chunk } from "../src/strokes.ts"
 import type { PenSample } from "../src/protocol.ts"
 
@@ -54,6 +54,7 @@ test("an IMAGE frame has the layout the agent parses", () => {
   expect(f[4]).toBe(FRAME.IMAGE)
   expect([v.getUint32(5, true), v.getUint16(9, true), v.getUint16(11, true), v.getUint16(13, true), v.getUint16(15, true)]).toEqual([7, 1, 2, 3, 4])
   expect([f[17], f[18], f[19], f[20]]).toEqual([ENCODING.ZLIB, 0, 5, 6])
+  expect(encodeImage(7, { x: 1, y: 2, w: 3, h: 4 }, new Uint8Array([5, 6]), ENCODING.ZLIB, WAVEFORM.MONO)[18]).toBe(WAVEFORM.MONO)
 })
 
 test("premultiplied RGBA becomes gray composited over white", () => {
