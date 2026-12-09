@@ -18,13 +18,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The SDK bakes in its install path, so the cache only holds for the
       # same checkout path; the key changes whenever sdk.sh (its URL) does.
       - name: Cache reMarkable SDK
         id: sdk-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: device/sdk
           key: remarkable-sdk-${{ runner.os }}-${{ hashFiles('device/sdk.sh') }}
@@ -36,7 +36,7 @@ jobs:
       - name: Build agent
         run: sh device/build.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: remlink-agent
           path: |
