@@ -81,8 +81,13 @@ QImage captureXochitlScreen(qint64 pid, QSize size, QString *why) {
     QByteArray px(qsizetype(need), Qt::Uninitialized);
     if (!readAt(mem, data, px.data(), qint64(need))) return fail("cannot read the screen chunk");
 
-    // Opaque everywhere, and gray: the panel has no color, so R = G = B. A
-    // few non-gray pixels are tolerated (and converted), not a sea of them.
+    // Opaque everywhere, and gray: the panel has no color, so R = G = B. The
+    // check is what tells this chunk is the screen and not some other buffer.
+    // Document thumbnails come through RGB565, whose 6-bit green rounds a
+    // gray differently from the 5-bit red and blue: R = B and G off by up to
+    // 4. Those count as gray (a home screen full of thumbnails has over 1%
+    // of them). A few other non-gray pixels are tolerated (and converted),
+    // not a sea of them.
     QImage img(size, QImage::Format_Grayscale8);
     const uchar *p = reinterpret_cast<const uchar *>(px.constData());
     qint64 nonGray = 0;
@@ -90,7 +95,7 @@ QImage captureXochitlScreen(qint64 pid, QSize size, QString *why) {
         uchar *out = img.scanLine(y);
         for (int x = 0; x < size.width(); ++x, p += 4) {
             if (p[3] != 0xff) return fail(QStringLiteral("pixel %1,%2 is not opaque").arg(x).arg(y));
-            if (p[0] == p[1] && p[1] == p[2]) {
+            if (p[0] == p[2] && qAbs(int(p[1]) - int(p[0])) <= 4) {
                 out[x] = p[1];
             } else {
                 ++nonGray;
