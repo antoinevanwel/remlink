@@ -1,9 +1,12 @@
 name: device
 
-# Cross-compiles the reMarkable agent (device/) with the pinned SDK.
+# Cross-compiles the reMarkable agent (device/) with the pinned SDK. A tag
+# vX.Y.Z also publishes the agent and run.sh as a GitHub Release, which
+# device/deploy.sh downloads when there is no local build.
 on:
   push:
     branches: [main]
+    tags: ["v*"]
     paths: ["device/**", ".github/workflows/device.yml"]
   pull_request:
     paths: ["device/**", ".github/workflows/device.yml"]
@@ -12,6 +15,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -38,3 +43,18 @@ jobs:
             device/build/remlink-agent
             device/run.sh
           if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=${GITHUB_REF_NAME}
+          PKG=v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)
+          AGENT=v$(sed -n 's/^project(remlink_agent VERSION \([^ ]*\) .*/\1/p' device/CMakeLists.txt)
+          if [ "$TAG" != "$PKG" ] || [ "$TAG" != "$AGENT" ]; then
+            echo "tag $TAG does not match package.json ($PKG) and CMakeLists.txt ($AGENT)" >&2
+            exit 1
+          fi
+          gh release create "$TAG" device/build/remlink-agent device/run.sh \
+            --title "$TAG" --generate-notes

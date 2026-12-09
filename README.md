@@ -54,8 +54,10 @@ build step:
 bun add github:antoinevanwel/remlink
 ```
 
-Building and deploying the agent (see "Device setup") is done from a clone
-of this repository.
+To put the agent on the tablet from a project that depends on remlink, run
+`sh node_modules/remlink/device/deploy.sh [host]`: it downloads the prebuilt
+agent (see "Device setup"). Building the agent is done from a clone of this
+repository.
 
 ```ts
 import { createLink, USB_HOST } from "remlink/link"
@@ -87,10 +89,19 @@ Prerequisites: key-based SSH access to the tablet (the link uses
 address (`HostKeyAlias 10.11.99.1` lets both share one host key).
 
 ```sh
-bun run device:sdk               # once: the reMarkable SDK into device/sdk/ (1.4 GB)
-bun run device:build             # cross-compile the agent
-bun run device:deploy [host]     # copy it and run.sh to /home/root/remlink
+bun run device:deploy [host]     # copy the agent and run.sh to /home/root/remlink
 bun run device:client [host]     # try it: prints HELLO and pen strokes
+```
+
+`device:deploy` downloads the prebuilt agent of the package's version from
+its GitHub Release (a `vX.Y.Z` tag publishes one), so no SDK is needed.
+`REMLINK_AGENT=path/to/remlink-agent` deploys another agent binary instead.
+To build the agent yourself:
+
+```sh
+bun run device:sdk               # once: the reMarkable SDK into device/sdk/ (1.4 GB)
+bun run device:build             # cross-compile it
+bun run device:deploy-build [host]  # deploy that build instead of the release
 ```
 
 `device/sdk.sh` pins the toolchain for firmware 3.29.1.0 (its agent also

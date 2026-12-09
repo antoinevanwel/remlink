@@ -17,6 +17,7 @@
     "device:sdk": "sh device/sdk.sh",
     "device:build": "sh device/build.sh",
     "device:deploy": "sh device/deploy.sh",
+    "device:deploy-build": "REMLINK_AGENT=device/build/remlink-agent sh device/deploy.sh",
     "device:client": "bun device/tools/client.ts"
   },
   "devDependencies": {
