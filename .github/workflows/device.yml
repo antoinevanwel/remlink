@@ -1,0 +1,40 @@
+name: device
+
+# Cross-compiles the reMarkable agent (device/) with the pinned SDK.
+on:
+  push:
+    branches: [main]
+    paths: ["device/**", ".github/workflows/device.yml"]
+  pull_request:
+    paths: ["device/**", ".github/workflows/device.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The SDK bakes in its install path, so the cache only holds for the
+      # same checkout path; the key changes whenever sdk.sh (its URL) does.
+      - name: Cache reMarkable SDK
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: device/sdk
+          key: remarkable-sdk-${{ runner.os }}-${{ hashFiles('device/sdk.sh') }}
+
+      - name: Install reMarkable SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: sh device/sdk.sh
+
+      - name: Build agent
+        run: sh device/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remlink-agent
+          path: |
+            device/build/remlink-agent
+            device/run.sh
+          if-no-files-found: error
