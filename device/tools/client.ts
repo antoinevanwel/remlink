@@ -1,11 +1,14 @@
 // Test client for remlink-agent:
 //   bun device/tools/client.ts [host] [--demo SECONDS] [--env NAME=VALUE ...]
 // host: an SSH destination, else $REMLINK_HOST, else the USB address.
-// Starts the agent over SSH, prints HELLO and one line per pen stroke.
+// Starts the agent over SSH, prints HELLO, one line per pen stroke and one
+// per touch (a finger from down to up).
 // Interactive keys (type + Enter): p = test pattern, r = a rectangle (a
-// partial update, sent raw), c = clear, i = toggle local ink, q = quit (BYE). --demo sends the pattern, logs
-// strokes for SECONDS, then quits on its own.
+// partial update, sent raw), c = clear, i = toggle local ink, q = quit (BYE).
+// --demo sends the pattern, logs strokes and touches for SECONDS, then quits
+// on its own.
 import { deflateSync } from "node:zlib"
+import { REMOTE_RUN, USB_HOST } from "../../src/link.ts"
 import {
   ENCODING,
   FrameDecoder,
@@ -14,6 +17,7 @@ import {
   encodeImage,
   encodeSetInk,
   type PenSample,
+  type TouchSample,
 } from "../../src/protocol.ts"
 
 let args = process.argv.slice(2)
@@ -22,11 +26,11 @@ let demoSeconds = demoIdx >= 0 ? Number(args[demoIdx + 1] ?? 20) : 0
 if (demoIdx >= 0) args.splice(demoIdx, 2)
 let env: string[] = []
 for (let i = args.indexOf("--env"); i >= 0; i = args.indexOf("--env")) env.push(...args.splice(i, 2).slice(1))
-let host = args[0] ?? process.env.REMLINK_HOST ?? "root@10.11.99.1"
+let host = args[0] ?? process.env.REMLINK_HOST ?? USB_HOST
 // ssh hands its arguments to the remote shell as one command line.
 let shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 
-let proc = Bun.spawn(["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=2", host, ...(env.length ? ["env", ...env.map(shellQuote)] : []), "/home/root/remlink/run.sh"], {
+let proc = Bun.spawn(["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=2", host, ...(env.length ? ["env", ...env.map(shellQuote)] : []), REMOTE_RUN], {
   stdin: "pipe",
   stdout: "pipe",
   stderr: "pipe",
@@ -104,6 +108,26 @@ function onPen(s: PenSample) {
   }
 }
 
+/** Contacts that are down, by id. */
+let contacts = new Map<number, { start: TouchSample; n: number; maxP: number; maxSize: number }>()
+let touches = 0
+function onTouch(s: TouchSample) {
+  let c = contacts.get(s.id)
+  if (s.touching) {
+    if (!c) contacts.set(s.id, (c = { start: s, n: 0, maxP: 0, maxSize: 0 }))
+    c.n++
+    c.maxP = Math.max(c.maxP, s.pressure)
+    c.maxSize = Math.max(c.maxSize, s.size)
+  } else if (c) {
+    contacts.delete(s.id)
+    let f = (p: TouchSample) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)})`
+    console.log(
+      `touch ${++touches} [finger ${s.id}${contacts.size ? `, ${contacts.size} more down` : ""}]: ${f(c.start)} -> ${f(s)}, ${c.n} samples, ` +
+        `${s.t - c.start.t} ms, max pressure ${c.maxP.toFixed(2)}, max size ${c.maxSize}`,
+    )
+  }
+}
+
 let decoder = new FrameDecoder()
 let helloSeen = Promise.withResolvers<void>()
 ;(async () => {
@@ -115,6 +139,8 @@ let helloSeen = Promise.withResolvers<void>()
         helloSeen.resolve()
       } else if (f.type === "pen") {
         for (let s of f.samples) onPen(s)
+      } else if (f.type === "touch") {
+        for (let s of f.samples) onTouch(s)
       } else if (f.type === "ack") {
         let t0 = sentAt.get(f.seq)
         console.log(`< ACK #${f.seq}${t0 ? ` after ${Math.round(performance.now() - t0)} ms` : ""}`)
@@ -135,7 +161,7 @@ proc.exited.then(code => {
 await helloSeen.promise
 if (demoSeconds > 0) {
   sendPattern()
-  console.log(`demo: draw on the tablet for ${demoSeconds} s ...`)
+  console.log(`demo: draw on the tablet, or touch it, for ${demoSeconds} s ...`)
   await Bun.sleep(demoSeconds * 1000)
   send(encodeBye())
 } else {

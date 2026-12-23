@@ -10,11 +10,13 @@ qt_standard_project_setup(REQUIRES 6.5)
 
 qt_add_executable(remlink-agent
     src/main.cpp
-    src/Wire.cpp
-    src/PenReader.cpp
-    src/InkCanvas.cpp
     src/EpaperMode.cpp
-    src/InputGrab.cpp
+    src/Evdev.cpp
+    src/FrameWatch.cpp
+    src/InkCanvas.cpp
+    src/PenReader.cpp
+    src/TouchReader.cpp
+    src/Wire.cpp
     src/XochitlScreen.cpp
 )
 target_compile_definitions(remlink-agent PRIVATE AGENT_VERSION="${PROJECT_VERSION}")

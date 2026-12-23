@@ -3,8 +3,9 @@
 Use a reMarkable 2 as a pen tablet and second screen for a program on your
 computer. The tablet runs a small agent in place of its own UI; the
 computer reaches it over SSH (USB or WiFi), receives pen samples (position,
-pressure, tilt, eraser) and sends grayscale images back, for the whole
-screen or any rectangle of it.
+pressure, tilt, eraser) and touches (every finger, with pressure and
+contact size) and sends grayscale images back, for the whole screen or any
+rectangle of it.
 
 The host side is TypeScript built on web-standard APIs (`Uint8Array`,
 `DataView`, `TextDecoder`, `CompressionStream`, web streams), and runs under
@@ -23,12 +24,13 @@ Bun, Node or any runtime that has them.
   - `remlink/protocol`: frame encoders, `FrameDecoder`, the `ENCODING` and
     `WAVEFORM` constants, and gray conversion helpers.
   - `remlink/link`: `createLink`, a session with reconnects and host
-    fallback, status listeners, `onPen`, `onHello`, `sendImage` (any
-    rectangle of the screen, with an optional fast `WAVEFORM` for video or
-    animation; resolves once the panel has shown it, so awaiting it paces
-    the sender to the panel), `sendPage` (the whole screen)
-    and `clear`, then `disconnect` (asks the agent to quit, which restores
-    the tablet's UI) or `dispose` (kills it at once, for teardown). You
+    fallback, status listeners, `onPen`, `onTouch` (see "Touch"), `onHello`,
+    `sendImage` (any rectangle of the screen, with an optional fast
+    `WAVEFORM` for video or animation; resolves once the panel has shown
+    it, so awaiting it paces the sender to the panel), `sendPage` (the
+    whole screen) and `clear`, then `disconnect` (asks the agent to quit,
+    which restores the tablet's UI) or `dispose` (kills it at once, for
+    teardown). You
     supply `spawn(args)`, which starts `ssh` and returns its stdin, stdout
     and stderr as web streams; `log` receives the agent's log lines (default
     `console.log`) and `remoteCommand` overrides the launcher path on the
@@ -39,7 +41,8 @@ Bun, Node or any runtime that has them.
   - `remlink/pixels`: crop or pad a page to the exact screen size.
 - `device/tools/client.ts`: a raw-protocol test client for the agent
   (`bun run device:client [host] [--demo SECONDS] [--env NAME=VALUE ...]`;
-  type `p` pattern, `r` rectangle, `c` clear, `i` toggle ink, `q` quit).
+  it prints every pen stroke and touch; type `p` pattern, `r` rectangle,
+  `c` clear, `i` toggle ink, `q` quit).
 - `device/probe/`: prints the screen-mode types and values the stock e-paper
   library (`libqsgepaper.so`, which ships no header) exposes. `EpaperMode`
   calls that library with these values; re-run the probe after a firmware
@@ -77,8 +80,32 @@ let link = createLink({
 })
 link.onStatus(s => console.log(s.state))
 link.onPen(samples => { /* ... */ })
+link.onTouch(samples => { /* ... */ })
 link.connect()
 ```
+
+## Touch
+
+`onTouch` receives batches of `TouchSample`: `id`, `x`, `y` (screen pixels),
+`pressure` (0..1), `size` and `touching`, with `t` on the clock of the pen
+samples. Fingers that are down together have different `id`s; a contact
+ends with one sample whose `touching` is false, where the finger lifted.
+
+```ts
+import type { TouchSample } from "remlink/protocol"
+
+let fingers = new Map<number, TouchSample>()
+link.onTouch(samples => {
+  for (let s of samples) s.touching ? fingers.set(s.id, s) : fingers.delete(s.id)
+})
+link.onStatus(() => fingers.clear()) // a dropped link sends no last samples
+```
+
+The agent reports what the touchscreen sees and leaves the meaning to you.
+A palm resting on the screen while the pen writes is a contact like any
+other: ignore touch while the pen samples say `inRange`, and for a moment
+after. Touch needs an agent that says `proto` 2 or more in its HELLO; an
+older one sends none.
 
 ## Device setup
 
@@ -120,9 +147,14 @@ client's `--env`):
 - `REMLINK_PEN_DEVICE`: the pen's input device (default `/dev/input/event1`).
 - `REMLINK_PEN_MAP`: how the digitizer axes map to screen x,y, two of `u`,
   `v`, `1-u`, `1-v` (default `v,1-u`, the rM2's).
-- `REMLINK_GRAB_DEVICES`: the touchscreen and power key, grabbed for the
-  session so the thawed xochitl doesn't replay their input (default
-  `/dev/input/event0,/dev/input/event2`).
+- `REMLINK_TOUCH_DEVICE`: the touchscreen's input device (default
+  `/dev/input/event2`). Without one the session runs without touch.
+- `REMLINK_TOUCH_MAP`: the same for the touchscreen's axes (default `u,1-v`,
+  the rM2's).
+- `REMLINK_GRAB_DEVICES`: input devices the agent does not read, grabbed for
+  the session all the same so the thawed xochitl doesn't replay their input
+  (default `/dev/input/event0`, the power key). The pen and the touchscreen
+  are grabbed by their readers.
 
 `run.sh` sets `REMLINK_FROZEN_XOCHITL` and `REMLINK_RESTORED_MARKER` itself.
 
@@ -142,7 +174,7 @@ scp device/probe/build/epaper_probe <host>:/tmp/ && ssh <host> /tmp/epaper_probe
 ## Development
 
 ```sh
-bun test         # protocol, strokes, and the link against a fake agent
+bun test         # protocol, strokes, gray-zlib, and the link against a fake agent
 bun run check    # typecheck
 ```
 

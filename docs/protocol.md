@@ -1,4 +1,4 @@
-# remlink wire protocol (v1)
+# remlink wire protocol (v2)
 
 The protocol between a program on the PC and `remlink-agent` (the reMarkable). It runs over the stdin and stdout of one SSH session:
 `ssh root@10.11.99.1 /home/root/remlink/run.sh`. The agent's stdout carries only frames, and its logs go to stderr.
@@ -11,7 +11,7 @@ u8  type
 ...payload   len - 1 bytes
 ```
 
-Unknown frame types are skipped, using `len`.
+Unknown frame types are skipped, using `len`. Version 2 added TOUCH and nothing else, so a version 1 program works with a version 2 agent (it skips the TOUCH frames) and a version 2 program with a version 1 agent (it gets none).
 
 ## Device -> PC
 
@@ -19,7 +19,7 @@ Unknown frame types are skipped, using `len`.
 | field | type | notes |
 |---|---|---|
 | magic | 4 bytes | `RMKD` |
-| proto | u8 | 1 |
+| proto | u8 | 2 |
 | width | u16 | screen width in pixels (1404) |
 | height | u16 | screen height in pixels (1872) |
 | fw | u8 len + bytes | firmware version, e.g. `3.29.1.0` |
@@ -42,7 +42,24 @@ Unknown frame types are skipped, using `len`.
 A stroke is a run of samples with `touching` set. A sample with `in range` cleared means the pen left the hover area.
 
 ### 0x03 ACK
-`u32 seq`: an `IMAGE` with this `seq` has been drawn: a frame carrying it has gone to the panel. Sending the next image on the ACK paces the PC to the panel.
+`u32 seq`: an `IMAGE` with this `seq` has been drawn: a frame carrying it has gone to the panel. Sending the next image on the ACK paces the PC to the panel. Every `IMAGE` is ACKed: one that cannot be drawn (wholly off the screen, an empty rect, data that does not decode to `w*h` bytes) is ACKed at once.
+
+### 0x04 TOUCH, a batch of samples (since version 2)
+`u16 count`, then `count` samples of 12 bytes each, one per contact that changed:
+
+| field | type | notes |
+|---|---|---|
+| t | u32 | ms since the agent started, the clock of PEN |
+| x | u16 | screen x in 1/16 pixel (0 .. 1404*16) |
+| y | u16 | screen y in 1/16 pixel (0 .. 1872*16) |
+| pressure | u8 | 0 .. 255 |
+| size | u8 | the contact's longer axis, 0 .. 255 in the touchscreen's own units |
+| id | u8 | tells contacts that are down together apart (0 .. 31) |
+| flags | u8 | bit0 touching |
+
+A contact is a run of samples with the same `id` and `touching` set, ended by one with `touching` cleared: the finger lifted, at that sample's x and y (its pressure and size are 0). The `id` is then free for a new contact. Contacts are reported as the touchscreen sees them, so a palm resting on the screen while the pen writes is one too: the PEN samples' `in range` flag tells when.
+
+PEN and TOUCH frames are dropped, not queued, while the PC is not reading (4 MiB of frames waiting).
 
 ## PC -> device
 
@@ -53,16 +70,16 @@ A stroke is a run of samples with `touching` set. A sample with `in range` clear
 | x, y, w, h | u16 x4 | target rect in screen pixels, clipped to the screen |
 | encoding | u8 | 0 = raw, 1 = zlib (RFC 1950, as produced by `CompressionStream("deflate")`) |
 | waveform | u8 | how the rect is refreshed: 0 = auto (grays); 1 = animation, 2 = mono, 3 = pen, fast black/white screen modes the rect stays in while images keep coming, back to grays about 1 s after the last one. A hint: an agent started with `REMLINK_PEN_STRATEGY=off` refreshes every image in grays |
-| data | rest | `w*h` bytes of 8-bit gray, row-major (0 = black, 255 = white), encoded as given |
+| data | rest | `w*h` bytes of 8-bit gray, row-major (0 = black, 255 = white), encoded as given; `w*h` is at most 16 MiB |
 
 ### 0x82 CLEAR
-`u8 waveform`. Fills the screen with white.
+`u8 waveform`, as in `IMAGE`. Fills the screen with white.
 
 ### 0x83 SET_INK
 `u8 on`. When on (the default), the agent draws pen strokes itself for low latency. When off, it only reports them, and the PC is the only one that paints.
 
 ### 0x84 BYE
-The agent exits, and `run.sh` restarts the stock UI.
+The agent exits, and `run.sh` brings the stock UI back.
 
 ### 0x85 PING
 No payload. The PC sends one every 2 s. After the first PING, the agent exits once 10 s pass without one. A link that dies silently (WiFi lost, PC asleep) never gives the agent EOF on stdin, so this is how it notices.

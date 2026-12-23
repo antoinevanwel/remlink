@@ -22,10 +22,10 @@
 //   off - never leave the default mode, for strokes or images.
 //
 // Images sent with a fast waveform (protocol IMAGE, fastImage()) put their
-// on-screen rect in that mode (whatever the strategy, except off) through one more such item, kept where it is while the
-// rect stays the same; after kFastIdleMs without one it goes back to the
-// idle mode, which refreshes the rect once in grays and clears the ghosting
-// the fast modes leave.
+// on-screen rect in that mode (whatever the strategy, except off) through
+// one more such item, kept where it is while the rect stays the same; after
+// kFastIdleMs without one it goes back to the idle mode, which refreshes the
+// rect once in grays and clears the ghosting the fast modes leave.
 // Symbols are looked up at runtime in the copy Qt loaded as its scene graph
 // backend, so a firmware that renames them costs only the fast mode.
 #pragma once
@@ -63,7 +63,7 @@ private:
     bool resolveCtor();
     QQuickItem *newItem();
     bool resolveItem();
-    bool resolveGlobal(void *lib);
+    bool resolveGlobal();
     void enter(QPointF pos);
     void cover(QPointF pos);
     QQuickItem *tile(int key);
@@ -93,4 +93,5 @@ private:
 
     bool m_active = false, m_leavePending = false;
     int m_framesSinceLift = 0;
+    QTimer m_leaveTimer;  // leaves Pen mode when no frame follows the lift
 };

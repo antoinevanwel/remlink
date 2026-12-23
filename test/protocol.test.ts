@@ -1,5 +1,7 @@
 import { test, expect } from "bun:test"
-import { FrameDecoder, encodeImage, rgbaToGray, rotateGrayCounterClockwise, ENCODING, FRAME, WAVEFORM } from "../src/protocol.ts"
+import { FrameDecoder, encodeClear, encodeImage, rgbaToGray, rotateGrayCounterClockwise, ENCODING, FRAME, WAVEFORM } from "../src/protocol.ts"
+import { grayZlib } from "../src/gray-zlib.ts"
+import { inflateSync } from "node:zlib"
 import { StrokeBuilder, ERASER_WIDTH, type Chunk } from "../src/strokes.ts"
 import type { PenSample } from "../src/protocol.ts"
 
@@ -30,15 +32,35 @@ function deviceBytes(): Uint8Array {
   pen.push(7, 1 | 2 | 4) // distance, touching + eraser + in range
   frame(FRAME.PEN, pen)
   frame(FRAME.ACK, [9, 0, 0, 0])
+  let touch: number[] = []
+  let t16 = (v: number) => touch.push(v & 255, (v >> 8) & 255)
+  t16(2)
+  touch.push(50, 0, 0, 0) // t
+  t16(700 * 16) // x
+  t16(900 * 16 + 4) // y = 900.25
+  touch.push(51, 17, 3, 1) // pressure, size, id, touching
+  touch.push(60, 0, 0, 0)
+  t16(700 * 16)
+  t16(900 * 16 + 4)
+  touch.push(0, 0, 3, 0) // the same contact, lifted
+  frame(FRAME.TOUCH, touch)
+  frame(0x7f, [1, 2, 3]) // a type from a newer agent
   return new Uint8Array(b)
 }
 
-test("the decoder reads HELLO, PEN and ACK even when split into tiny chunks", () => {
+test("the decoder reads HELLO, PEN, ACK and TOUCH even when split into tiny chunks", () => {
   let bytes = deviceBytes()
   let d = new FrameDecoder()
   let frames = []
   for (let i = 0; i < bytes.length; i += 3) frames.push(...d.push(bytes.subarray(i, i + 3)))
-  expect(frames.map(f => f.type)).toEqual(["hello", "pen", "ack"])
+  expect(frames.map(f => f.type)).toEqual(["hello", "pen", "ack", "touch", "unknown"])
+  expect(frames[3]).toEqual({
+    type: "touch",
+    samples: [
+      { t: 50, id: 3, x: 700, y: 900.25, pressure: 0.2, size: 17, touching: true },
+      { t: 60, id: 3, x: 700, y: 900.25, pressure: 0, size: 0, touching: false },
+    ],
+  })
   expect(frames[0]).toEqual({ type: "hello", proto: 1, width: 1404, height: 1872, firmware: "3.29.1.0", agent: "0.1.0" })
   expect(frames[1]).toEqual({
     type: "pen",
@@ -55,6 +77,27 @@ test("an IMAGE frame has the layout the agent parses", () => {
   expect([v.getUint32(5, true), v.getUint16(9, true), v.getUint16(11, true), v.getUint16(13, true), v.getUint16(15, true)]).toEqual([7, 1, 2, 3, 4])
   expect([f[17], f[18], f[19], f[20]]).toEqual([ENCODING.ZLIB, 0, 5, 6])
   expect(encodeImage(7, { x: 1, y: 2, w: 3, h: 4 }, new Uint8Array([5, 6]), ENCODING.ZLIB, WAVEFORM.MONO)[18]).toBe(WAVEFORM.MONO)
+})
+
+test("a frame too short for what it announces is an error, not garbage", () => {
+  let frame = (type: number, payload: number[]) => new Uint8Array([payload.length + 1, 0, 0, 0, type, ...payload])
+  expect(() => new FrameDecoder().push(frame(FRAME.PEN, [2, 0, ...new Array(16).fill(0)]))).toThrow("short PEN frame")
+  expect(() => new FrameDecoder().push(frame(FRAME.TOUCH, [1, 0, 0, 0]))).toThrow("short TOUCH frame")
+  expect(() => new FrameDecoder().push(frame(FRAME.ACK, [1, 0]))).toThrow("short ACK frame")
+  let hello = [..."RMKD"].map(c => c.charCodeAt(0)).concat([2, 0, 0, 0, 0, 4, 51, 46])
+  expect(() => new FrameDecoder().push(frame(FRAME.HELLO, hello))).toThrow("short HELLO frame")
+})
+
+test("CLEAR carries its waveform", () => {
+  expect(Array.from(encodeClear())).toEqual([2, 0, 0, 0, FRAME.CLEAR, WAVEFORM.AUTO])
+  expect(Array.from(encodeClear(WAVEFORM.MONO))).toEqual([2, 0, 0, 0, FRAME.CLEAR, WAVEFORM.MONO])
+})
+
+test("grayZlib gives the zlib stream of the page's gray, turned to portrait for a landscape page", async () => {
+  // Opaque black, white, mid gray; then a fully transparent pixel, white once composited.
+  let rgba = new Uint8Array([0, 0, 0, 255, 255, 255, 255, 255, 128, 128, 128, 255, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 255])
+  expect(Array.from(inflateSync(await grayZlib(rgba, 3, 2)))).toEqual([0, 255, 128, 255, 0, 0])
+  expect(Array.from(inflateSync(await grayZlib(rgba, 3, 2, true)))).toEqual([128, 0, 255, 0, 0, 255])
 })
 
 test("premultiplied RGBA becomes gray composited over white", () => {

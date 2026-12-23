@@ -2,10 +2,8 @@
 #include "protocol.h"
 
 #include <QDebug>
-#include <QMetaProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
-#include <QTimer>
 
 #include <cstring>
 #include <dlfcn.h>
@@ -26,6 +24,14 @@ constexpr size_t kItemStorage = 4096;
 // is all in Pen mode).
 constexpr int kTile = 128;
 constexpr qreal kReach = 16;
+
+// The epaper backend as Qt loaded it, or null. RTLD_NOLOAD: only that copy,
+// never a second instance.
+void *epaperLib() {
+    void *lib = dlopen(kLib, RTLD_NOW | RTLD_NOLOAD);
+    if (!lib) qWarning() << "EpaperMode: epaper backend not loaded:" << dlerror();
+    return lib;
+}
 }  // namespace
 
 EpaperMode::EpaperMode(QQuickWindow *window, QObject *parent) : QObject(parent), m_window(window) {
@@ -45,18 +51,17 @@ EpaperMode::EpaperMode(QQuickWindow *window, QObject *parent) : QObject(parent),
         m_fastItem->setProperty("mode", m_idleMode);
         m_fastMode = -1;
     });
+    m_leaveTimer.setSingleShot(true);
+    m_leaveTimer.setInterval(300);
+    connect(&m_leaveTimer, &QTimer::timeout, this, &EpaperMode::leave);
 }
 
 bool EpaperMode::resolveCtor() {
     if (m_ctor) return true;
     if (m_ctorTried) return false;
     m_ctorTried = true;
-    // RTLD_NOLOAD: only the copy Qt already loaded, never a second instance.
-    void *lib = dlopen(kLib, RTLD_NOW | RTLD_NOLOAD);
-    if (!lib) {
-        qWarning() << "EpaperMode: epaper backend not loaded:" << dlerror();
-        return false;
-    }
+    void *lib = epaperLib();
+    if (!lib) return false;
     m_ctor = reinterpret_cast<void (*)(void *, QQuickItem *)>(dlsym(lib, "_ZN16EPScreenModeItemC1EP10QQuickItem"));
     if (!m_ctor) qWarning() << "EpaperMode: no EPScreenModeItem constructor";
     return m_ctor != nullptr;
@@ -117,17 +122,11 @@ void EpaperMode::fastImage(const QRect &imageRect, uint8_t waveform) {
 bool EpaperMode::resolve() {
     if (m_resolved) return m_available;
     m_resolved = true;
-    // RTLD_NOLOAD: only the copy Qt already loaded, never a second instance.
-    void *lib = dlopen(kLib, RTLD_NOW | RTLD_NOLOAD);
-    if (!lib) {
-        qWarning() << "EpaperMode: epaper backend not loaded, no pen mode:" << dlerror();
-        return false;
-    }
-    m_available = m_strategy == Item ? resolveItem() : resolveGlobal(lib);
+    m_available = m_strategy == Item ? resolveItem() : resolveGlobal();
     if (!m_available && m_strategy == Item) {
         qWarning() << "EpaperMode: item strategy unavailable, falling back to global";
         m_strategy = Global;
-        m_available = resolveGlobal(lib);
+        m_available = resolveGlobal();
     }
     qInfo() << "EpaperMode: pen mode" << (m_available ? (m_strategy == Item ? "via screen mode item" : "via global mode") : "unavailable");
     return m_available;
@@ -156,7 +155,9 @@ QQuickItem *EpaperMode::tile(int key) {
     return item;
 }
 
-bool EpaperMode::resolveGlobal(void *lib) {
+bool EpaperMode::resolveGlobal() {
+    void *lib = epaperLib();
+    if (!lib) return false;
     auto instance = reinterpret_cast<void *(*)()>(dlsym(lib, "_ZN13EPFramebuffer8instanceEv"));
     m_push = reinterpret_cast<void (*)(void *, int)>(dlsym(lib, "_ZN13EPFramebuffer20pushGlobalScreenModeE12EPScreenMode"));
     m_pop = reinterpret_cast<void (*)(void *)>(dlsym(lib, "_ZN13EPFramebuffer19popGlobalScreenModeEv"));
@@ -192,6 +193,7 @@ void EpaperMode::cover(QPointF pos) {
 void EpaperMode::penSample(bool touching, QPointF pos) {
     if (touching) {
         m_leavePending = false;
+        m_leaveTimer.stop();
         if (!m_active) {
             if (resolve()) enter(pos);
         } else if (m_strategy == Item) {
@@ -201,7 +203,7 @@ void EpaperMode::penSample(bool touching, QPointF pos) {
         m_leavePending = true;
         m_framesSinceLift = 0;
         // If no further frame comes (nothing left to repaint), leave anyway.
-        QTimer::singleShot(300, this, [this] { leave(); });
+        m_leaveTimer.start();
     }
 }
 
@@ -215,6 +217,7 @@ void EpaperMode::onFrameSwapped() {
 void EpaperMode::leave() {
     if (!m_leavePending) return;
     m_leavePending = false;
+    m_leaveTimer.stop();
     m_active = false;
     if (m_strategy == Item) {
         for (int key : m_penTiles) m_tiles.value(key)->setProperty("mode", m_idleMode);

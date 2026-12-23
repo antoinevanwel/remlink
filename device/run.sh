@@ -9,8 +9,8 @@
 # passcode). systemd suspends xochitl's 60 s watchdog while the unit is
 # frozen and restarts it fresh at the thaw. The agent, told the frozen pid
 # in REMLINK_FROZEN_XOCHITL:
-# - grabs the input devices (src/InputGrab.h), or the thawed xochitl would
-#   replay the session's strokes into the open document;
+# - grabs the input devices (src/Evdev.h), or the thawed xochitl would
+#   replay the session's strokes and taps into the open document;
 # - takes a private /tmp, where the epaper library's single-instance locks
 #   live, since the frozen xochitl still holds its own;
 # - captures xochitl's screen image and draws it back as its last frame

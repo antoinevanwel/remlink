@@ -36,6 +36,18 @@ function pen(x: number, y: number, touching: boolean): Uint8Array {
   return frame(FRAME.PEN, p)
 }
 
+function touch(id: number, x: number, y: number, touching: boolean): Uint8Array {
+  let p = new Uint8Array(2 + 12)
+  let v = new DataView(p.buffer)
+  v.setUint16(0, 1, true)
+  v.setUint16(6, x * 16, true)
+  v.setUint16(8, y * 16, true)
+  p[10] = touching ? 255 : 0
+  p[12] = id
+  p[13] = touching ? 1 : 0
+  return frame(FRAME.TOUCH, p)
+}
+
 function ack(seq: number): Uint8Array {
   let p = new Uint8Array(4)
   new DataView(p.buffer).setUint32(0, seq, true)
@@ -45,7 +57,7 @@ function ack(seq: number): Uint8Array {
 /** A stand-in for `ssh host run.sh`: the test plays the agent. */
 function fakeAgent() {
   let out!: ReadableStreamDefaultController<Uint8Array>
-  let err!: ReadableStreamDefaultController<Uint8Array>
+  let errOut!: ReadableStreamDefaultController<Uint8Array>
   let exited = Promise.withResolvers<{ code: number | null }>()
   let written: Uint8Array[] = []
   let wrote: (() => void) | null = null
@@ -54,12 +66,12 @@ function fakeAgent() {
     if (ended) return
     ended = true
     out.close()
-    err.close()
+    errOut.close()
     exited.resolve({ code })
   }
   let proc: AgentProcess = {
     stdout: new ReadableStream({ start: c => void (out = c) }),
-    stderr: new ReadableStream({ start: c => void (err = c) }),
+    stderr: new ReadableStream({ start: c => void (errOut = c) }),
     stdin: new WritableStream({
       write(chunk) {
         written.push(chunk)
@@ -73,6 +85,8 @@ function fakeAgent() {
     proc,
     written,
     send: (bytes: Uint8Array) => out.enqueue(bytes),
+    /** Writes to the session's stderr, where ssh, run.sh and the agent log. */
+    log: (text: string) => errOut.enqueue(new TextEncoder().encode(text)),
     exit: end,
     /** Resolves once the link has written `n` frames in total. */
     async waitForWrites(n: number) {
@@ -187,5 +201,106 @@ test("sendImage sends one rectangle and resolves on its ACK", async () => {
   expect(settled).toBe(false)
   agent.send(ack(v.getUint32(5, true)))
   await sent
+  link.dispose()
+})
+
+test("delivers touch samples to onTouch listeners until they unsubscribe", async () => {
+  let agent = fakeAgent()
+  let link = createLink({ hosts: () => ["tablet"], spawn: () => agent.proc, log: () => {} })
+  let seen: { id: number; x: number; y: number; touching: boolean }[] = []
+  let off = link.onTouch(samples => seen.push(...samples))
+  link.connect()
+  agent.send(hello())
+  agent.send(touch(1, 300, 400, true))
+  agent.send(touch(1, 300, 400, false))
+  await tick()
+  expect(seen).toEqual([
+    expect.objectContaining({ id: 1, x: 300, y: 400, pressure: 1, touching: true }),
+    expect.objectContaining({ id: 1, x: 300, y: 400, pressure: 0, touching: false }),
+  ])
+  off()
+  agent.send(touch(2, 10, 10, true))
+  await tick()
+  expect(seen.length).toBe(2)
+  link.dispose()
+})
+
+test("a dropped link stops reading connected, and sending then fails", async () => {
+  let agent = fakeAgent()
+  let link = createLink({ hosts: () => ["tablet"], spawn: () => agent.proc, log: () => {} })
+  link.connect()
+  agent.send(hello())
+  await tick()
+  let pending = link.sendImage({ x: 0, y: 0, w: 1, h: 1 }, new Uint8Array([0]), ENCODING.RAW)
+  await agent.waitForWrites(1)
+
+  agent.exit(255) // ssh gave up on the connection
+  await pending // nothing will ACK it any more
+  await tick()
+  expect(link.isConnected()).toBe(false)
+  expect(link.status()).toEqual({ state: "error", message: "tablet: connection lost" })
+  await expect(link.sendImage({ x: 0, y: 0, w: 1, h: 1 }, new Uint8Array([0]), ENCODING.RAW)).rejects.toThrow("not connected")
+  link.dispose()
+})
+
+test("a session winding down after disconnect() leaves the next one alone", async () => {
+  let first = fakeAgent()
+  let second = fakeAgent()
+  let agents = [first, second]
+  let link = createLink({ hosts: () => ["tablet"], spawn: () => agents.shift()!.proc, log: () => {} })
+  let states: LinkStatus["state"][] = []
+  link.onStatus(s => states.push(s.state))
+  let pens = 0
+  link.onPen(() => pens++)
+
+  link.connect()
+  first.send(hello())
+  await tick()
+  link.disconnect() // BYE sent; the first ssh is still running
+  link.connect()
+  await tick()
+  second.send(hello())
+  await tick()
+  expect(link.isConnected()).toBe(true)
+
+  first.send(pen(1, 1, true)) // the old session still talks: not to the listeners
+  first.exit(0)
+  await tick()
+  await tick()
+  expect(pens).toBe(0)
+  expect(link.isConnected()).toBe(true)
+  let sent = link.sendImage({ x: 0, y: 0, w: 1, h: 1 }, new Uint8Array([0]), ENCODING.RAW)
+  await second.waitForWrites(1) // it went to the new session, which the old one's end did not close
+  let image = second.written[0]
+  second.send(ack(new DataView(image.buffer, image.byteOffset).getUint32(5, true)))
+  await sent
+  expect(states).toEqual(["connecting", "connected", "idle", "connecting", "connected"])
+  link.dispose()
+})
+
+test("a session that says HELLO after disconnect() does not turn the status back to connected", async () => {
+  let agent = fakeAgent()
+  let link = createLink({ hosts: () => ["tablet"], spawn: () => agent.proc, log: () => {} })
+  link.connect()
+  await tick()
+  link.disconnect()
+  agent.send(hello())
+  await tick()
+  expect(link.status()).toEqual({ state: "idle" })
+  link.dispose()
+})
+
+test("agent log lines are passed on whole, however stderr is chunked", async () => {
+  let agent = fakeAgent()
+  let lines: string[] = []
+  let link = createLink({ hosts: () => ["tablet"], spawn: () => agent.proc, log: line => lines.push(line) })
+  link.connect()
+  agent.log("Warning: Permanently added the host key\nremlink-agent: cap")
+  agent.log("tured xochitl's screen\nTouchReader: /dev/input/event2 max 1403 1871")
+  await tick()
+  agent.exit(0)
+  await tick()
+  await tick()
+  expect(lines).toEqual(["remlink-agent: captured xochitl's screen", "TouchReader: /dev/input/event2 max 1403 1871"])
   link.dispose()
 })

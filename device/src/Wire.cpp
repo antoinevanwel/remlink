@@ -10,7 +10,7 @@
 #include <zlib.h>
 
 namespace {
-constexpr int kMaxOutBuffer = 4 << 20;  // beyond this, pen frames are dropped
+constexpr int kMaxOutBuffer = 4 << 20;  // beyond this, pen and touch frames are dropped
 
 void putU8(QByteArray &b, uint8_t v) { b.append(char(v)); }
 void putU16(QByteArray &b, uint16_t v) { b.append(char(v & 0xff)).append(char(v >> 8)); }
@@ -28,7 +28,32 @@ uint32_t getU32(const char *p) {
     return uint32_t(uint8_t(p[0])) | (uint32_t(uint8_t(p[1])) << 8) | (uint32_t(uint8_t(p[2])) << 16) |
            (uint32_t(uint8_t(p[3])) << 24);
 }
+uint16_t subpixels(float px) { return uint16_t(qBound(0.0f, px * proto::kSubpixel, 65535.0f)); }
 void setNonBlocking(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK); }
+
+// The w*h gray bytes of an IMAGE, or a null array when `data` does not hold
+// them (said in the log, except for an empty rect).
+QByteArray decodeGray(uint8_t encoding, const char *data, uint32_t dataLen, uint64_t expected) {
+    if (expected == 0) return {};
+    if (expected > proto::kMaxFrame) {
+        qWarning() << "Wire: IMAGE of" << expected << "pixels is too large";
+        return {};
+    }
+    if (encoding == proto::kEncodingRaw) {
+        if (dataLen == expected) return QByteArray(data, qsizetype(dataLen));
+        qWarning() << "Wire: IMAGE raw size" << dataLen << "!=" << expected;
+    } else if (encoding == proto::kEncodingZlib) {
+        QByteArray gray(qsizetype(expected), Qt::Uninitialized);
+        uLongf outLen = uLongf(expected);
+        int rc = uncompress(reinterpret_cast<Bytef *>(gray.data()), &outLen, reinterpret_cast<const Bytef *>(data),
+                            uLong(dataLen));
+        if (rc == Z_OK && outLen == expected) return gray;
+        qWarning() << "Wire: IMAGE inflate failed rc" << rc << "len" << outLen << "expected" << expected;
+    } else {
+        qWarning() << "Wire: IMAGE unknown encoding" << encoding;
+    }
+    return {};
+}
 }  // namespace
 
 int Wire::takeStdout() {
@@ -65,8 +90,8 @@ void Wire::sendPen(const QVector<PenSample> &samples) {
     putU16(p, uint16_t(samples.size()));
     for (const PenSample &s : samples) {
         putU32(p, s.tMs);
-        putU16(p, uint16_t(qBound(0.0f, s.x * proto::kSubpixel, 65535.0f)));
-        putU16(p, uint16_t(qBound(0.0f, s.y * proto::kSubpixel, 65535.0f)));
+        putU16(p, subpixels(s.x));
+        putU16(p, subpixels(s.y));
         putU16(p, s.pressure);
         putI16(p, s.tiltX);
         putI16(p, s.tiltY);
@@ -74,6 +99,23 @@ void Wire::sendPen(const QVector<PenSample> &samples) {
         putU8(p, s.flags);
     }
     queue(proto::kPen, p, true);
+}
+
+void Wire::sendTouch(const QVector<TouchSample> &samples) {
+    if (samples.isEmpty()) return;
+    QByteArray p;
+    p.reserve(2 + samples.size() * 12);
+    putU16(p, uint16_t(samples.size()));
+    for (const TouchSample &s : samples) {
+        putU32(p, s.tMs);
+        putU16(p, subpixels(s.x));
+        putU16(p, subpixels(s.y));
+        putU8(p, s.pressure);
+        putU8(p, s.size);
+        putU8(p, s.id);
+        putU8(p, s.flags);
+    }
+    queue(proto::kTouch, p, true);
 }
 
 void Wire::sendAck(uint32_t seq) {
@@ -85,7 +127,7 @@ void Wire::sendAck(uint32_t seq) {
 void Wire::queue(uint8_t type, const QByteArray &payload, bool droppable) {
     if (m_closed) return;
     if (droppable && m_outBuf.size() > kMaxOutBuffer) {
-        if (m_droppedPen++ % 100 == 0) qWarning() << "Wire: PC is not reading, dropping pen frames";
+        if (m_dropped++ % 100 == 0) qWarning() << "Wire: PC is not reading, dropping pen and touch frames";
         return;
     }
     putU32(m_outBuf, uint32_t(payload.size() + 1));
@@ -107,11 +149,20 @@ void Wire::flush() {
             return;
         }
         qWarning() << "Wire: stdout write failed" << strerror(errno);
-        m_closed = true;
-        emit closed();
+        close();
         return;
     }
     m_writeN->setEnabled(false);
+}
+
+// Both notifiers off: a dead fd would keep firing them.
+void Wire::close() {
+    if (m_closed) return;
+    m_closed = true;
+    m_readN->setEnabled(false);
+    m_writeN->setEnabled(false);
+    m_outBuf.clear();
+    emit closed();
 }
 
 void Wire::onWritable() { flush(); }
@@ -126,10 +177,7 @@ void Wire::onReadable() {
         }
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && errno == EAGAIN) break;
-        // EOF or a real error: the PC side is gone.
-        m_readN->setEnabled(false);
-        m_closed = true;
-        emit closed();
+        close();  // EOF or a real error: the PC side is gone
         return;
     }
 
@@ -139,9 +187,7 @@ void Wire::onReadable() {
         uint32_t len = getU32(p);
         if (len == 0 || len > proto::kMaxFrame) {
             qWarning() << "Wire: bad frame length" << len << "- closing";
-            m_readN->setEnabled(false);
-            m_closed = true;
-            emit closed();
+            close();
             return;
         }
         if (uint32_t(m_inBuf.size() - off - 4) < len) break;
@@ -155,41 +201,17 @@ void Wire::handleFrame(uint8_t type, const char *p, uint32_t n) {
     switch (type) {
     case proto::kImage: {
         if (n < 14) break;
-        uint32_t seq = getU32(p);
-        QRect rect(getU16(p + 4), getU16(p + 6), getU16(p + 8), getU16(p + 10));
-        uint8_t encoding = uint8_t(p[12]);
-        uint8_t waveform = uint8_t(p[13]);
-        const char *data = p + 14;
-        uint32_t dataLen = n - 14;
-        qsizetype expected = qsizetype(rect.width()) * rect.height();
-        if (rect.isEmpty()) {
-            sendAck(seq);
-            break;
-        }
-        QByteArray gray;
-        if (encoding == proto::kEncodingRaw) {
-            if (qsizetype(dataLen) != expected) {
-                qWarning() << "Wire: IMAGE raw size" << dataLen << "!=" << expected;
-                break;
-            }
-            gray = QByteArray(data, int(dataLen));
-        } else if (encoding == proto::kEncodingZlib) {
-            gray.resize(expected);
-            uLongf outLen = uLongf(expected);
-            int rc = uncompress(reinterpret_cast<Bytef *>(gray.data()), &outLen,
-                                reinterpret_cast<const Bytef *>(data), uLong(dataLen));
-            if (rc != Z_OK || qsizetype(outLen) != expected) {
-                qWarning() << "Wire: IMAGE inflate failed rc" << rc << "len" << outLen << "expected" << expected;
-                break;
-            }
-        } else {
-            qWarning() << "Wire: IMAGE unknown encoding" << encoding;
-            break;
-        }
-        emit image(seq, rect, gray, waveform);
+        const uint32_t seq = getU32(p);
+        const QRect rect(getU16(p + 4), getU16(p + 6), getU16(p + 8), getU16(p + 10));
+        const uint8_t encoding = uint8_t(p[12]), waveform = uint8_t(p[13]);
+        const QByteArray gray = decodeGray(encoding, p + 14, n - 14, uint64_t(rect.width()) * uint64_t(rect.height()));
+        // Every IMAGE gets its ACK, or a PC pacing itself on them would
+        // wait for ever.
+        if (gray.isNull()) sendAck(seq);
+        else emit image(seq, rect, gray, waveform);
         break;
     }
-    case proto::kClear: emit clear(); break;
+    case proto::kClear: emit clear(n >= 1 ? uint8_t(p[0]) : proto::kWaveformAuto); break;
     case proto::kSetInk:
         if (n >= 1) emit setInk(p[0] != 0);
         break;

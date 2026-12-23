@@ -16,24 +16,6 @@ export async function grayZlib(rgba: Uint8Array, width: number, height: number, 
 }
 
 async function deflate(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
-  let cs = new CompressionStream("deflate")
-  let writer = cs.writable.getWriter()
-  let written = writer.write(data).then(() => writer.close())
-  let parts: Uint8Array[] = []
-  let total = 0
-  let reader = cs.readable.getReader()
-  for (;;) {
-    let { value, done } = await reader.read()
-    if (done || !value) break
-    parts.push(value)
-    total += value.length
-  }
-  await written
-  let out = new Uint8Array(total)
-  let off = 0
-  for (let p of parts) {
-    out.set(p, off)
-    off += p.length
-  }
-  return out
+  let zlib = new Blob([data]).stream().pipeThrough(new CompressionStream("deflate"))
+  return new Uint8Array(await new Response(zlib).arrayBuffer())
 }

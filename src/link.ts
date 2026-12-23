@@ -1,12 +1,27 @@
 // The link to the tablet: one SSH session running the agent
-// (device/run.sh), its stdout carrying pen frames and its stdin images
-// (docs/protocol.md). Hosts are tried in order (e.g. USB first, then WiFi);
-// a dropped link is retried until disconnect() is called.
+// (device/run.sh), its stdout carrying pen and touch frames and its stdin
+// images (docs/protocol.md). Hosts are tried in order (e.g. USB first, then
+// WiFi); a dropped link is retried until disconnect() is called.
 //
 // The caller supplies `spawn`, which starts `ssh` with the given arguments;
 // status changes go to onStatus listeners.
 
-import { FrameDecoder, encodeBye, encodeClear, encodeImage, encodePing, ENCODING, WAVEFORM, type Encoding, type Waveform, type Hello, type PenSample, type Rect } from "./protocol.ts"
+import {
+  FrameDecoder,
+  encodeBye,
+  encodeClear,
+  encodeImage,
+  encodePing,
+  ENCODING,
+  WAVEFORM,
+  type DeviceFrame,
+  type Encoding,
+  type Hello,
+  type PenSample,
+  type Rect,
+  type TouchSample,
+  type Waveform,
+} from "./protocol.ts"
 
 /** A running `ssh` child process, as the host runtime spawns it. */
 export interface AgentProcess {
@@ -50,8 +65,32 @@ export const REMOTE_RUN = "/home/root/remlink/run.sh"
 const HELLO_TIMEOUT_MS = 60000
 const PING_MS = 2000
 const RETRY_MS = 3000
+const BYE_GRACE_MS = 1500
 // The agent's components that log something worth seeing on the PC side.
-const AGENT_LOG = /remlink-agent|Wire:|PenReader:|EpaperMode:|InputGrab:|run\.sh:/
+const AGENT_LOG = /remlink-agent|Wire:|Evdev:|PenReader:|TouchReader:|EpaperMode:|run\.sh:/
+
+/** One SSH session, from its spawn until its process has exited. */
+type Session = {
+  proc: AgentProcess
+  writer: WritableStreamDefaultWriter<Uint8Array>
+  /** Images sent and not yet ACKed: seq -> resolve. */
+  acks: Map<number, () => void>
+}
+
+/** Calls `onLine` with every line of `stream`. */
+async function readLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void) {
+  let decoder = new TextDecoder()
+  let rest = ""
+  let reader = stream.getReader()
+  for (;;) {
+    let { value, done } = await reader.read()
+    if (done) break
+    let lines = (rest + decoder.decode(value, { stream: true })).split("\n")
+    rest = lines.pop() ?? ""
+    for (let line of lines) onLine(line)
+  }
+  if (rest) onLine(rest)
+}
 
 export function createLink(options: LinkOptions) {
   let remoteCommand = options.remoteCommand ?? REMOTE_RUN
@@ -59,22 +98,24 @@ export function createLink(options: LinkOptions) {
   let status: LinkStatus = { state: "idle" }
   let statusListeners = new Set<(status: LinkStatus) => void>()
   let penListeners = new Set<(samples: PenSample[]) => void>()
+  let touchListeners = new Set<(samples: TouchSample[]) => void>()
   let helloListeners = new Set<(hello: Hello) => void>()
   let wanted = false
   // Each connect() starts a new run; a run left over from before a
   // disconnect() sees its id is stale and stops, so two never overlap.
   let runId = 0
-  let child: AgentProcess | null = null
-  let writer: WritableStreamDefaultWriter<Uint8Array> | null = null
+  // The newest session. One that disconnect() has told to quit may still be
+  // winding down beside it: each keeps to its own process and ACKs.
+  let session: Session | null = null
   let seq = 0
-  let acks = new Map<number, () => void>()
 
   function setStatus(next: LinkStatus) {
     status = next
     for (let l of statusListeners) l(next)
   }
 
-  async function attempt(host: string): Promise<{ connected: boolean; error?: string }> {
+  /** Runs one SSH session on `host`, to its end. `live` turns false when disconnect() has given the run up. */
+  async function attempt(host: string, live: () => boolean): Promise<{ connected: boolean; error?: string }> {
     let args = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=3", host, remoteCommand]
     let proc: AgentProcess
     try {
@@ -82,62 +123,62 @@ export function createLink(options: LinkOptions) {
     } catch (e) {
       return { connected: false, error: `${host}: ${e instanceof Error ? e.message : e}` }
     }
-    child = proc
-    writer = proc.stdin.getWriter()
+    let mine: Session = { proc, writer: proc.stdin.getWriter(), acks: new Map() }
+    session = mine
 
-    let stderrTail = ""
-    ;(async () => {
-      let dec = new TextDecoder()
-      let reader = proc.stderr.getReader()
-      for (;;) {
-        let { value, done } = await reader.read()
-        if (done) break
-        let text = dec.decode(value)
-        stderrTail = (stderrTail + text).slice(-2000)
-        for (let line of text.split("\n")) if (AGENT_LOG.test(line)) log(line.trim())
-      }
-    })()
+    let lastLine = "" // of stderr: why ssh or run.sh failed, should they
+    readLines(proc.stderr, line => {
+      line = line.trim()
+      if (line) lastLine = line
+      if (AGENT_LOG.test(line)) log(line)
+    }).catch(() => {})
 
-    let decoder = new FrameDecoder()
     let gotHello = false
     let pinger = setInterval(() => {
-      if (gotHello) writer?.write(encodePing()).catch(() => {})
+      if (gotHello) mine.writer.write(encodePing()).catch(() => {})
     }, PING_MS)
     let helloTimer = setTimeout(() => {
       if (!gotHello) proc.kill()
     }, HELLO_TIMEOUT_MS)
+    let dispatch = (f: DeviceFrame) => {
+      if (f.type === "ack") {
+        mine.acks.get(f.seq)?.()
+        mine.acks.delete(f.seq)
+        return
+      }
+      // A session told to quit goes on reporting until it has: to nobody.
+      if (!live()) return
+      if (f.type === "hello") {
+        gotHello = true
+        clearTimeout(helloTimer)
+        setStatus({ state: "connected", host, hello: f })
+        for (let l of helloListeners) l(f)
+      } else if (f.type === "pen") {
+        for (let l of penListeners) l(f.samples)
+      } else if (f.type === "touch") {
+        for (let l of touchListeners) l(f.samples)
+      }
+    }
     try {
+      let decoder = new FrameDecoder()
       let reader = proc.stdout.getReader()
       for (;;) {
         let { value, done } = await reader.read()
         if (done || !value) break
-        for (let f of decoder.push(value)) {
-          if (f.type === "hello") {
-            gotHello = true
-            clearTimeout(helloTimer)
-            setStatus({ state: "connected", host, hello: f })
-            for (let l of helloListeners) l(f)
-          } else if (f.type === "pen") {
-            for (let l of penListeners) l(f.samples)
-          } else if (f.type === "ack") {
-            acks.get(f.seq)?.()
-            acks.delete(f.seq)
-          }
-        }
+        for (let f of decoder.push(value)) dispatch(f)
       }
     } catch (e) {
-      stderrTail += `\n${e}`
+      lastLine = String(e)
     } finally {
       clearTimeout(helloTimer)
       clearInterval(pinger)
     }
     let exit = await proc.status()
-    child = null
-    writer = null
-    for (let resolve of acks.values()) resolve()
-    acks.clear()
+    if (session === mine) session = null
+    // No ACK will come now: let those waiting for one go on.
+    for (let resolve of mine.acks.values()) resolve()
+    mine.acks.clear()
     if (gotHello) return { connected: true }
-    let lastLine = stderrTail.trim().split("\n").filter(Boolean).pop() ?? ""
     let error =
       exit.code === 127 || /No such file|not found/.test(lastLine)
         ? "agent not installed on the tablet: run `bun run device:deploy`"
@@ -152,11 +193,12 @@ export function createLink(options: LinkOptions) {
       for (let host of options.hosts()) {
         if (!live()) return
         setStatus({ state: "connecting", host })
-        let r = await attempt(host)
+        let r = await attempt(host, live)
         if (!live()) break
         if (r.connected) {
-          errors = []
-          break // the link dropped: start over from the first host
+          // The link dropped: say so, then start over from the first host.
+          errors = [`${host}: connection lost`]
+          break
         }
         if (r.error) errors.push(r.error)
       }
@@ -168,20 +210,28 @@ export function createLink(options: LinkOptions) {
   }
 
   function send(bytes: Uint8Array): Promise<void> {
-    if (!writer) return Promise.reject(new Error("not connected"))
-    return writer.write(bytes)
+    if (!session) return Promise.reject(new Error("not connected"))
+    return session.writer.write(bytes)
   }
 
   /**
    * Replaces `rect` of the screen with `data` (w*h bytes of 8-bit gray, 0
    * black, 255 white, encoded as `encoding` says) and resolves when the
-   * tablet has drawn it. Only that rectangle is refreshed, with `waveform`.
+   * tablet has drawn it, or when the link drops before it says so. Only
+   * that rectangle is refreshed, with `waveform`.
    */
   async function sendImage(rect: Rect, data: Uint8Array, encoding: Encoding, waveform: Waveform = WAVEFORM.AUTO): Promise<void> {
+    let to = session
+    if (!to) throw new Error("not connected")
     let s = ++seq
-    let applied = new Promise<void>(resolve => acks.set(s, resolve))
-    await send(encodeImage(s, rect, data, encoding, waveform))
-    await applied
+    let drawn = new Promise<void>(resolve => to.acks.set(s, resolve))
+    try {
+      await to.writer.write(encodeImage(s, rect, data, encoding, waveform))
+    } catch (e) {
+      to.acks.delete(s)
+      throw e
+    }
+    await drawn
   }
 
   return {
@@ -194,6 +244,15 @@ export function createLink(options: LinkOptions) {
     onPen(fn: (samples: PenSample[]) => void) {
       penListeners.add(fn)
       return () => penListeners.delete(fn)
+    },
+    /**
+     * Fingers on the screen, and a palm resting on it while the pen writes:
+     * the pen samples' `inRange` tells when touch is better ignored. A
+     * contact still down when the link drops gets no last sample.
+     */
+    onTouch(fn: (samples: TouchSample[]) => void) {
+      touchListeners.add(fn)
+      return () => touchListeners.delete(fn)
     },
     onHello(fn: (hello: Hello) => void) {
       helloListeners.add(fn)
@@ -209,18 +268,19 @@ export function createLink(options: LinkOptions) {
       wanted = false
       runId++
       setStatus({ state: "idle" })
-      let proc = child
-      if (!proc) return
-      send(encodeBye()).catch(() => {})
-      setTimeout(() => proc.kill(), 1500)
+      let leaving = session
+      if (!leaving) return
+      leaving.writer.write(encodeBye()).catch(() => {})
+      setTimeout(() => leaving.proc.kill(), BYE_GRACE_MS)
     },
     /** Stops at once, without the BYE handshake; for teardown. */
     dispose() {
       wanted = false
       runId++
-      child?.kill()
+      session?.proc.kill()
     },
-    clear: () => send(encodeClear()),
+    /** Fills the screen with white. */
+    clear: (waveform: Waveform = WAVEFORM.AUTO) => send(encodeClear(waveform)),
     sendImage,
     /** Sends a full-screen page (zlib gray) and resolves when the tablet has drawn it. */
     sendPage: (zlibGray: Uint8Array, width: number, height: number) =>

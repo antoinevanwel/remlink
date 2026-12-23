@@ -27,7 +27,7 @@ export type PenUpdate = {
 
 export const ERASER_WIDTH = 24
 
-/** Same mapping as the agent's own ink (device/src/InkCanvas.cpp). */
+/** The agent's own ink (device/src/InkCanvas.cpp), to the whole pixel: 2 to 6. */
 export function inkWidth(pressure: number): number {
   return Math.round(1.5 + 4.5 * pressure)
 }
@@ -48,7 +48,7 @@ export class StrokeBuilder {
         continue
       }
       hover = null
-      let width = s.eraser ? ERASER_WIDTH : Math.max(1, inkWidth(s.pressure))
+      let width = s.eraser ? ERASER_WIDTH : inkWidth(s.pressure)
       let c = this.current
       if (!c) {
         this.current = { points: [s.x, s.y], width, eraser: s.eraser }

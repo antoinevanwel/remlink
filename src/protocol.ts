@@ -1,10 +1,14 @@
 // The remlink wire protocol, PC side (docs/protocol.md is the spec; keep
 // device/src/protocol.h in step). Uses Uint8Array, DataView and TextDecoder.
 
+/** What HELLO's `proto` says of an agent built from these sources; 2 added TOUCH. */
+export const PROTOCOL_VERSION = 2
+
 export const FRAME = {
   HELLO: 0x01,
   PEN: 0x02,
   ACK: 0x03,
+  TOUCH: 0x04,
   IMAGE: 0x81,
   CLEAR: 0x82,
   SET_INK: 0x83,
@@ -15,15 +19,21 @@ export const FRAME = {
 export const MAX_FRAME = 16 << 20
 export const SUBPIXEL = 16
 export const MAX_PRESSURE = 4095
+export const MAX_TOUCH_PRESSURE = 255
+
+/** The flags byte of a PEN sample; a TOUCH sample has TOUCHING alone. */
+const FLAG = { TOUCHING: 1, ERASER: 2, IN_RANGE: 4, SIDE_BUTTON: 8 } as const
+const PEN_SAMPLE_BYTES = 16
+const TOUCH_SAMPLE_BYTES = 12
 
 export const ENCODING = { RAW: 0, ZLIB: 1 } as const
 export type Encoding = (typeof ENCODING)[keyof typeof ENCODING]
 
 /**
- * How an IMAGE's rect is refreshed. AUTO: the default grays refresh. The
- * others put the rect in that fast black/white screen mode while images
- * keep coming (video, animation), and back to grays about a second after
- * the last one, which clears the ghosting they leave.
+ * How an IMAGE's rect (or a CLEAR's screen) is refreshed. AUTO: the default
+ * grays refresh. The others put the rect in that fast black/white screen
+ * mode while images keep coming (video, animation), and back to grays about
+ * a second after the last one, which clears the ghosting they leave.
  */
 export const WAVEFORM = { AUTO: 0, ANIMATION: 1, MONO: 2, PEN: 3 } as const
 export type Waveform = (typeof WAVEFORM)[keyof typeof WAVEFORM]
@@ -55,9 +65,30 @@ export type PenSample = {
   sideButton: boolean
 }
 
+/**
+ * One report of one contact on the touchscreen, a finger or a resting palm.
+ * A contact is a run of samples with the same `id` and `touching` set, ended
+ * by one with `touching` cleared.
+ */
+export type TouchSample = {
+  /** ms since the agent started: the clock of PenSample.t. */
+  t: number
+  /** Tells contacts that are down together apart; free for a new contact once its own has lifted. */
+  id: number
+  /** Screen pixels (fractional); in the last sample, where the finger lifted. */
+  x: number
+  y: number
+  /** 0..1; 0 in the last sample. */
+  pressure: number
+  /** The contact's longer axis, 0..255 in the touchscreen's own units; 0 in the last sample. */
+  size: number
+  touching: boolean
+}
+
 export type DeviceFrame =
   | Hello
   | { type: "pen"; samples: PenSample[] }
+  | { type: "touch"; samples: TouchSample[] }
   | { type: "ack"; seq: number }
   | { type: "unknown"; code: number }
 
@@ -98,25 +129,36 @@ export class FrameDecoder {
   }
 }
 
+/** The sample count of a PEN or TOUCH payload, having checked that it holds them all. */
+function sampleCount(name: string, p: Uint8Array, v: DataView, sampleBytes: number): number {
+  let count = p.length >= 2 ? v.getUint16(0, true) : 0
+  if (p.length < 2 + count * sampleBytes) throw new Error(`remlink: short ${name} frame (${p.length} bytes)`)
+  return count
+}
+
 function parseFrame(type: number, p: Uint8Array): DeviceFrame {
   let v = new DataView(p.buffer, p.byteOffset, p.byteLength)
   switch (type) {
     case FRAME.HELLO: {
       let magic = textDecoder.decode(p.subarray(0, 4))
       if (magic !== "RMKD") throw new Error(`remlink: bad HELLO magic ${JSON.stringify(magic)}`)
+      // Two strings follow the fixed part, each a length byte and its bytes.
       let off = 9
-      let fwLen = p[off]
-      let firmware = textDecoder.decode(p.subarray(off + 1, off + 1 + fwLen))
-      off += 1 + fwLen
-      let agentLen = p[off]
-      let agent = textDecoder.decode(p.subarray(off + 1, off + 1 + agentLen))
+      let string = () => {
+        if (off >= p.length || off + 1 + p[off] > p.length) throw new Error(`remlink: short HELLO frame (${p.length} bytes)`)
+        let s = textDecoder.decode(p.subarray(off + 1, off + 1 + p[off]))
+        off += 1 + p[off]
+        return s
+      }
+      let firmware = string()
+      let agent = string()
       return { type: "hello", proto: p[4], width: v.getUint16(5, true), height: v.getUint16(7, true), firmware, agent }
     }
     case FRAME.PEN: {
-      let count = v.getUint16(0, true)
+      let count = sampleCount("PEN", p, v, PEN_SAMPLE_BYTES)
       let samples: PenSample[] = new Array(count)
       for (let i = 0; i < count; i++) {
-        let o = 2 + i * 16
+        let o = 2 + i * PEN_SAMPLE_BYTES
         let flags = p[o + 15]
         samples[i] = {
           t: v.getUint32(o, true),
@@ -126,15 +168,33 @@ function parseFrame(type: number, p: Uint8Array): DeviceFrame {
           tiltX: v.getInt16(o + 10, true),
           tiltY: v.getInt16(o + 12, true),
           distance: p[o + 14],
-          touching: (flags & 1) !== 0,
-          eraser: (flags & 2) !== 0,
-          inRange: (flags & 4) !== 0,
-          sideButton: (flags & 8) !== 0,
+          touching: (flags & FLAG.TOUCHING) !== 0,
+          eraser: (flags & FLAG.ERASER) !== 0,
+          inRange: (flags & FLAG.IN_RANGE) !== 0,
+          sideButton: (flags & FLAG.SIDE_BUTTON) !== 0,
         }
       }
       return { type: "pen", samples }
     }
+    case FRAME.TOUCH: {
+      let count = sampleCount("TOUCH", p, v, TOUCH_SAMPLE_BYTES)
+      let samples: TouchSample[] = new Array(count)
+      for (let i = 0; i < count; i++) {
+        let o = 2 + i * TOUCH_SAMPLE_BYTES
+        samples[i] = {
+          t: v.getUint32(o, true),
+          x: v.getUint16(o + 4, true) / SUBPIXEL,
+          y: v.getUint16(o + 6, true) / SUBPIXEL,
+          pressure: p[o + 8] / MAX_TOUCH_PRESSURE,
+          size: p[o + 9],
+          id: p[o + 10],
+          touching: (p[o + 11] & FLAG.TOUCHING) !== 0,
+        }
+      }
+      return { type: "touch", samples }
+    }
     case FRAME.ACK:
+      if (p.length < 4) throw new Error(`remlink: short ACK frame (${p.length} bytes)`)
       return { type: "ack", seq: v.getUint32(0, true) }
     default:
       return { type: "unknown", code: type }
@@ -173,8 +233,10 @@ export function encodeImage(
   return bytes
 }
 
-export function encodeClear(): Uint8Array {
-  return frame(FRAME.CLEAR, 1).bytes
+export function encodeClear(waveform: Waveform = WAVEFORM.AUTO): Uint8Array {
+  let f = frame(FRAME.CLEAR, 1)
+  f.bytes[f.payload] = waveform
+  return f.bytes
 }
 
 export function encodeSetInk(on: boolean): Uint8Array {
