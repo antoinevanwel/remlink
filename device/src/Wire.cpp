@@ -212,9 +212,19 @@ void Wire::handleFrame(uint8_t type, const char *p, uint32_t n) {
         break;
     }
     case proto::kClear: emit clear(n >= 1 ? uint8_t(p[0]) : proto::kWaveformAuto); break;
-    case proto::kSetInk:
-        if (n >= 1) emit setInk(p[0] != 0);
+    case proto::kSetInk: {
+        if (n < 1) break;
+        QVector<QRect> area;
+        const uint32_t count = n >= 3 ? getU16(p + 1) : 0;
+        if (count > 0 && n < 3 + count * 8) {
+            qWarning() << "Wire: SET_INK of" << n << "bytes does not hold" << count << "rectangles";
+            break;
+        }
+        for (const char *r = p + 3, *end = r + count * 8; r != end; r += 8)
+            area.append(QRect(getU16(r), getU16(r + 2), getU16(r + 4), getU16(r + 6)));
+        emit setInk(p[0] != 0, area);
         break;
+    }
     case proto::kBye: emit bye(); break;
     case proto::kPing: emit ping(); break;
     default: break;  // unknown: skip

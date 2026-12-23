@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test"
-import { FrameDecoder, encodeClear, encodeImage, rgbaToGray, rotateGrayCounterClockwise, ENCODING, FRAME, WAVEFORM } from "../src/protocol.ts"
+import { FrameDecoder, encodeClear, encodeImage, encodeSetInk, rgbaToGray, rotateGrayCounterClockwise, ENCODING, FRAME, WAVEFORM } from "../src/protocol.ts"
 import { grayZlib } from "../src/gray-zlib.ts"
 import { inflateSync } from "node:zlib"
 import { StrokeBuilder, ERASER_WIDTH, type Chunk } from "../src/strokes.ts"
@@ -91,6 +91,15 @@ test("a frame too short for what it announces is an error, not garbage", () => {
 test("CLEAR carries its waveform", () => {
   expect(Array.from(encodeClear())).toEqual([2, 0, 0, 0, FRAME.CLEAR, WAVEFORM.AUTO])
   expect(Array.from(encodeClear(WAVEFORM.MONO))).toEqual([2, 0, 0, 0, FRAME.CLEAR, WAVEFORM.MONO])
+})
+
+test("SET_INK is one byte without rectangles, and lists them otherwise", () => {
+  expect(Array.from(encodeSetInk(false))).toEqual([2, 0, 0, 0, FRAME.SET_INK, 0])
+  expect(Array.from(encodeSetInk(true))).toEqual([2, 0, 0, 0, FRAME.SET_INK, 1])
+  let f = encodeSetInk(true, [{ x: 1, y: 2, w: 3, h: 4 }, { x: 0, y: 1500, w: 1404, h: 300 }])
+  let v = new DataView(f.buffer)
+  expect([v.getUint32(0, true), f[4], f[5], v.getUint16(6, true)]).toEqual([1 + 3 + 16, FRAME.SET_INK, 1, 2])
+  expect([8, 10, 12, 14, 16, 18, 20, 22].map(o => v.getUint16(o, true))).toEqual([1, 2, 3, 4, 0, 1500, 1404, 300])
 })
 
 test("grayZlib gives the zlib stream of the page's gray, turned to portrait for a landscape page", async () => {

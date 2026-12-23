@@ -1,4 +1,4 @@
-# remlink wire protocol (v2)
+# remlink wire protocol (v3)
 
 The protocol between a program on the PC and `remlink-agent` (the reMarkable). It runs over the stdin and stdout of one SSH session:
 `ssh root@10.11.99.1 /home/root/remlink/run.sh`. The agent's stdout carries only frames, and its logs go to stderr.
@@ -11,7 +11,10 @@ u8  type
 ...payload   len - 1 bytes
 ```
 
-Unknown frame types are skipped, using `len`. Version 2 added TOUCH and nothing else, so a version 1 program works with a version 2 agent (it skips the TOUCH frames) and a version 2 program with a version 1 agent (it gets none).
+Unknown frame types are skipped, using `len`. The versions work with each other:
+
+- Version 2 added TOUCH. An older program skips the frames; an older agent sends none.
+- Version 3 added the rectangles of SET_INK. An older agent ignores them and draws ink on the whole screen.
 
 ## Device -> PC
 
@@ -19,7 +22,7 @@ Unknown frame types are skipped, using `len`. Version 2 added TOUCH and nothing 
 | field | type | notes |
 |---|---|---|
 | magic | 4 bytes | `RMKD` |
-| proto | u8 | 2 |
+| proto | u8 | 3 |
 | width | u16 | screen width in pixels (1404) |
 | height | u16 | screen height in pixels (1872) |
 | fw | u8 len + bytes | firmware version, e.g. `3.29.1.0` |
@@ -76,7 +79,15 @@ PEN and TOUCH frames are dropped, not queued, while the PC is not reading (4 MiB
 `u8 waveform`, as in `IMAGE`. Fills the screen with white.
 
 ### 0x83 SET_INK
-`u8 on`. When on (the default), the agent draws pen strokes itself for low latency. When off, it only reports them, and the PC is the only one that paints.
+Where the agent draws pen strokes itself, for low latency. It reports the pen everywhere, whatever this says.
+
+| field | type | notes |
+|---|---|---|
+| on | u8 | 0 = the agent draws no ink, and the PC is the only one that paints; 1 = it draws ink (the default) |
+| count | u16 | optional, since version 3: the number of rectangles that follow |
+| x, y, w, h | u16 x4, `count` times | screen pixels, clipped to the screen |
+
+With `on` set and no rectangles (the fields absent, or `count` 0), ink is drawn on the whole screen. With rectangles, the ink area is their union: a stroke is drawn if the pen comes down inside the area, and only as far as it stays inside it; a stroke that starts outside it leaves no mark, also where it crosses the area. The agent switches to its fast pen refresh only where it draws.
 
 ### 0x84 BYE
 The agent exits, and `run.sh` brings the stock UI back.

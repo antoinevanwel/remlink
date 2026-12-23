@@ -8,6 +8,7 @@
     "./protocol": "./src/protocol.ts",
     "./link": "./src/link.ts",
     "./strokes": "./src/strokes.ts",
+    "./touch": "./src/touch.ts",
     "./pixels": "./src/pixels.ts",
     "./gray-zlib": "./src/gray-zlib.ts"
   },

@@ -10,7 +10,6 @@
 #include "TouchReader.h"
 #include "Wire.h"
 #include "XochitlScreen.h"
-#include "protocol.h"
 
 #include <QFile>
 #include <QGuiApplication>
@@ -142,8 +141,10 @@ int main(int argc, char *argv[]) {
 
     Batch<PenSample> penBatch([&](const QVector<PenSample> &samples) { wire.sendPen(samples); });
     QObject::connect(&pen, &PenReader::sample, [&](const PenSample &s) {
-        epaperMode.penSample(s.flags & proto::kTouching, QPointF(s.x, s.y));
-        canvas.penSample(s);
+        // Pen mode only where the stroke is drawn: elsewhere (a tap on a
+        // button of the PC's page) the switch would only flash the tiles.
+        const bool inking = canvas.penSample(s);
+        epaperMode.penSample(inking, QPointF(s.x, s.y));
         penBatch.add(s);
     });
     Batch<TouchSample> touchBatch([&](const QVector<TouchSample> &samples) { wire.sendTouch(samples); });
@@ -167,7 +168,11 @@ int main(int argc, char *argv[]) {
         epaperMode.fastImage(QRect(QPoint(0, 0), screen), waveform);
         canvas.clearAll();
     });
-    QObject::connect(&wire, &Wire::setInk, [&](bool on) { canvas.setInk(on); });
+    QObject::connect(&wire, &Wire::setInk, [&](bool on, const QVector<QRect> &area) {
+        if (on && !area.isEmpty()) qInfo() << "remlink-agent: ink in" << area;
+        else qInfo() << "remlink-agent: ink" << (on ? "everywhere" : "off");
+        canvas.setInk(on, area);
+    });
 
     // Every way the session ends comes here. With xochitl's screen captured,
     // it is drawn back as the last frame and run.sh is told so through the

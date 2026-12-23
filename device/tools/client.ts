@@ -4,7 +4,8 @@
 // Starts the agent over SSH, prints HELLO, one line per pen stroke and one
 // per touch (a finger from down to up).
 // Interactive keys (type + Enter): p = test pattern, r = a rectangle (a
-// partial update, sent raw), c = clear, i = toggle local ink, q = quit (BYE).
+// partial update, sent raw), c = clear, i = toggle local ink, a = ink only
+// in a box (drawn at the bottom of the screen), q = quit (BYE).
 // --demo sends the pattern, logs strokes and touches for SECONDS, then quits
 // on its own.
 import { deflateSync } from "node:zlib"
@@ -71,6 +72,20 @@ function sendPattern() {
   sentAt.set(s, performance.now())
   send(encodeImage(s, { x: 0, y: 0, w, h }, z, ENCODING.ZLIB))
   console.log(`> IMAGE #${s} ${w}x${h}: ${raw.length} bytes raw, ${z.length} zlib`)
+}
+
+/** Draws a frame around the bottom fifth of the screen and makes its inside the agent's only ink area. */
+function sendInkBox() {
+  let x = 40, w = screen.width - 80, h = Math.floor(screen.height / 5), y = screen.height - h - 40
+  let g = new Uint8Array(w * h).fill(255)
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) if (r < 4 || r >= h - 4 || c < 4 || c >= w - 4) g[r * w + c] = 0
+  let s = ++seq
+  sentAt.set(s, performance.now())
+  send(encodeImage(s, { x, y, w, h }, g, ENCODING.RAW))
+  let area = { x: x + 4, y: y + 4, w: w - 8, h: h - 8 }
+  send(encodeSetInk(true, [area]))
+  ink = true
+  console.log(`> SET_INK: only in ${area.w}x${area.h} at ${area.x},${area.y} (strokes that start in the box, clipped to it)`)
 }
 
 let rects = 0
@@ -165,13 +180,14 @@ if (demoSeconds > 0) {
   await Bun.sleep(demoSeconds * 1000)
   send(encodeBye())
 } else {
-  console.log("keys: p = test pattern, r = rectangle, c = clear, i = toggle ink, q = quit")
+  console.log("keys: p = test pattern, r = rectangle, c = clear, i = toggle ink, a = ink only in a box, q = quit")
   for await (let line of console) {
     let k = line.trim()
     if (k === "p") sendPattern()
     else if (k === "r") sendRect()
     else if (k === "c") send(encodeClear())
-    else if (k === "i") send(encodeSetInk((ink = !ink))), console.log(`ink ${ink ? "on" : "off"}`)
+    else if (k === "i") send(encodeSetInk((ink = !ink))), console.log(`ink ${ink ? "on, everywhere" : "off"}`)
+    else if (k === "a") sendInkBox()
     else if (k === "q") send(encodeBye())
   }
 }

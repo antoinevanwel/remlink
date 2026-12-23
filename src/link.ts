@@ -12,6 +12,7 @@ import {
   encodeClear,
   encodeImage,
   encodePing,
+  encodeSetInk,
   ENCODING,
   WAVEFORM,
   type DeviceFrame,
@@ -55,6 +56,12 @@ export type LinkOptions = {
   log?: (line: string) => void
 }
 
+/**
+ * Where the agent draws the pen's ink itself: everywhere (true), nowhere
+ * (false), or in these rectangles of the screen (see Link.setInk).
+ */
+export type InkArea = boolean | Rect[]
+
 export type Link = ReturnType<typeof createLink>
 
 /** The address a reMarkable always has over USB (its root user, when SSH keys are set up). */
@@ -75,6 +82,9 @@ type Session = {
   writer: WritableStreamDefaultWriter<Uint8Array>
   /** Images sent and not yet ACKed: seq -> resolve. */
   acks: Map<number, () => void>
+  /** What the listeners have been told is on the screen: the contacts down, and the pen's last sample. */
+  contacts: Map<number, TouchSample>
+  pen: PenSample | null
 }
 
 /** Calls `onLine` with every line of `stream`. */
@@ -108,10 +118,28 @@ export function createLink(options: LinkOptions) {
   // winding down beside it: each keeps to its own process and ACKs.
   let session: Session | null = null
   let seq = 0
+  // Kept here, not in the session: a new agent starts with ink everywhere.
+  let ink: InkArea = true
+  let inkFrame = () => (Array.isArray(ink) ? encodeSetInk(ink.length > 0, ink) : encodeSetInk(ink))
 
   function setStatus(next: LinkStatus) {
     status = next
     for (let l of statusListeners) l(next)
+  }
+
+  /**
+   * Ends what a session leaves on the screen for the listeners: its agent
+   * will send no last samples any more.
+   */
+  function release(s: Session) {
+    let lifts = Array.from(s.contacts.values(), (c): TouchSample => ({ ...c, pressure: 0, size: 0, touching: false, cancelled: true }))
+    s.contacts.clear()
+    if (lifts.length) for (let l of touchListeners) l(lifts)
+    let pen = s.pen
+    s.pen = null
+    if (pen && (pen.touching || pen.inRange)) {
+      for (let l of penListeners) l([{ ...pen, pressure: 0, touching: false, inRange: false, cancelled: true }])
+    }
   }
 
   /** Runs one SSH session on `host`, to its end. `live` turns false when disconnect() has given the run up. */
@@ -123,7 +151,7 @@ export function createLink(options: LinkOptions) {
     } catch (e) {
       return { connected: false, error: `${host}: ${e instanceof Error ? e.message : e}` }
     }
-    let mine: Session = { proc, writer: proc.stdin.getWriter(), acks: new Map() }
+    let mine: Session = { proc, writer: proc.stdin.getWriter(), acks: new Map(), contacts: new Map(), pen: null }
     session = mine
 
     let lastLine = "" // of stderr: why ssh or run.sh failed, should they
@@ -151,11 +179,14 @@ export function createLink(options: LinkOptions) {
       if (f.type === "hello") {
         gotHello = true
         clearTimeout(helloTimer)
+        if (ink !== true) mine.writer.write(inkFrame()).catch(() => {})
         setStatus({ state: "connected", host, hello: f })
         for (let l of helloListeners) l(f)
       } else if (f.type === "pen") {
+        mine.pen = f.samples.at(-1) ?? mine.pen
         for (let l of penListeners) l(f.samples)
       } else if (f.type === "touch") {
+        for (let s of f.samples) s.touching ? mine.contacts.set(s.id, s) : mine.contacts.delete(s.id)
         for (let l of touchListeners) l(f.samples)
       }
     }
@@ -175,6 +206,7 @@ export function createLink(options: LinkOptions) {
     }
     let exit = await proc.status()
     if (session === mine) session = null
+    if (live()) release(mine)
     // No ACK will come now: let those waiting for one go on.
     for (let resolve of mine.acks.values()) resolve()
     mine.acks.clear()
@@ -241,14 +273,20 @@ export function createLink(options: LinkOptions) {
       statusListeners.add(fn)
       return () => statusListeners.delete(fn)
     },
+    /**
+     * The pen. When the link drops or disconnect() is called with the pen on
+     * or over the screen, one more sample says it left (not touching, not in
+     * range, `cancelled`), so a stroke always ends.
+     */
     onPen(fn: (samples: PenSample[]) => void) {
       penListeners.add(fn)
       return () => penListeners.delete(fn)
     },
     /**
-     * Fingers on the screen, and a palm resting on it while the pen writes:
-     * the pen samples' `inRange` tells when touch is better ignored. A
-     * contact still down when the link drops gets no last sample.
+     * Fingers on the screen, and a palm resting on it while the pen writes
+     * (PalmFilter in remlink/touch tells them apart). A contact still down
+     * when the link drops, or at disconnect(), gets a last sample all the
+     * same, with `cancelled` set: it ended, but the finger did not lift.
      */
     onTouch(fn: (samples: TouchSample[]) => void) {
       touchListeners.add(fn)
@@ -267,8 +305,9 @@ export function createLink(options: LinkOptions) {
     disconnect() {
       wanted = false
       runId++
-      setStatus({ state: "idle" })
       let leaving = session
+      if (leaving) release(leaving)
+      setStatus({ state: "idle" })
       if (!leaving) return
       leaving.writer.write(encodeBye()).catch(() => {})
       setTimeout(() => leaving.proc.kill(), BYE_GRACE_MS)
@@ -279,11 +318,25 @@ export function createLink(options: LinkOptions) {
       runId++
       session?.proc.kill()
     },
+    /**
+     * Where the agent draws the pen's ink itself, for writing without lag:
+     * everywhere (true, how an agent starts), nowhere (false: the PC alone
+     * paints), or in a list of rectangles. With rectangles, a stroke is
+     * drawn if it starts inside one, as far as it stays inside them; one
+     * that starts elsewhere, on a button of the page, leaves no mark. The
+     * pen is reported everywhere all the same. The link keeps the setting:
+     * call this at any time, and every agent it connects to is told. An
+     * agent before proto 3 takes rectangles for the whole screen.
+     */
+    setInk(area: InkArea) {
+      ink = Array.isArray(area) ? area.map(r => ({ ...r })) : area
+      if (session && status.state === "connected") session.writer.write(inkFrame()).catch(() => {})
+    },
     /** Fills the screen with white. */
     clear: (waveform: Waveform = WAVEFORM.AUTO) => send(encodeClear(waveform)),
     sendImage,
     /** Sends a full-screen page (zlib gray) and resolves when the tablet has drawn it. */
-    sendPage: (zlibGray: Uint8Array, width: number, height: number) =>
-      sendImage({ x: 0, y: 0, w: width, h: height }, zlibGray, ENCODING.ZLIB),
+    sendPage: (zlibGray: Uint8Array, width: number, height: number, waveform: Waveform = WAVEFORM.AUTO) =>
+      sendImage({ x: 0, y: 0, w: width, h: height }, zlibGray, ENCODING.ZLIB, waveform),
   }
 }

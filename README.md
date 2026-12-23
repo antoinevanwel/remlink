@@ -25,24 +25,26 @@ Bun, Node or any runtime that has them.
     `WAVEFORM` constants, and gray conversion helpers.
   - `remlink/link`: `createLink`, a session with reconnects and host
     fallback, status listeners, `onPen`, `onTouch` (see "Touch"), `onHello`,
-    `sendImage` (any rectangle of the screen, with an optional fast
-    `WAVEFORM` for video or animation; resolves once the panel has shown
-    it, so awaiting it paces the sender to the panel), `sendPage` (the
-    whole screen) and `clear`, then `disconnect` (asks the agent to quit,
-    which restores the tablet's UI) or `dispose` (kills it at once, for
-    teardown). You
+    `setInk` (see "Ink"), `sendImage` (any rectangle of the screen, with
+    an optional fast `WAVEFORM` for video or animation; resolves once the
+    panel has shown it, so awaiting it paces the sender to the panel),
+    `sendPage` (the whole screen) and `clear`, then `disconnect` (asks the
+    agent to quit, which restores the tablet's UI) or `dispose` (kills it
+    at once, for teardown). You
     supply `spawn(args)`, which starts `ssh` and returns its stdin, stdout
     and stderr as web streams; `log` receives the agent's log lines (default
     `console.log`) and `remoteCommand` overrides the launcher path on the
     tablet.
   - `remlink/strokes`: `StrokeBuilder`, pen samples to pressure-width
     polyline chunks (the same width mapping as the agent's own ink).
+  - `remlink/touch`: `PalmFilter`, pen and touch samples in, the fingers'
+    samples out (see "Touch").
   - `remlink/gray-zlib`: page RGBA to the zlib gray IMAGE payload.
   - `remlink/pixels`: crop or pad a page to the exact screen size.
 - `device/tools/client.ts`: a raw-protocol test client for the agent
   (`bun run device:client [host] [--demo SECONDS] [--env NAME=VALUE ...]`;
   it prints every pen stroke and touch; type `p` pattern, `r` rectangle,
-  `c` clear, `i` toggle ink, `q` quit).
+  `c` clear, `i` toggle ink, `a` ink only in a box, `q` quit).
 - `device/probe/`: prints the screen-mode types and values the stock e-paper
   library (`libqsgepaper.so`, which ships no header) exposes. `EpaperMode`
   calls that library with these values; re-run the probe after a firmware
@@ -84,6 +86,29 @@ link.onTouch(samples => { /* ... */ })
 link.connect()
 ```
 
+## Ink
+
+The agent draws the pen's ink itself, so writing has no lag; the PC gets the
+same strokes as samples and draws them into its own copy of the page. Where
+the agent does that is yours to say, with `link.setInk`:
+
+```ts
+link.setInk(true)   // on the whole screen: how an agent starts
+link.setInk(false)  // nowhere: the PC alone paints
+link.setInk([{ x: 0, y: 1400, w: 1404, h: 320 }])  // in a writing box
+```
+
+With rectangles, a stroke is ink if the pen comes down inside one, and it
+is drawn only as far as it stays inside them. A stroke that starts anywhere
+else, on a button of your page, leaves no mark, and the panel does not
+switch to its pen mode there. The pen is reported everywhere all the same:
+`onPen` still gets the tap on the button.
+
+The link keeps the setting. Call `setInk` whenever the page changes, also
+before the link is up: every agent it connects to is told, a new one
+starting with ink everywhere. Rectangles need an agent that says `proto` 3
+or more in its HELLO; an older one draws ink on the whole screen.
+
 ## Touch
 
 `onTouch` receives batches of `TouchSample`: `id`, `x`, `y` (screen pixels),
@@ -91,21 +116,40 @@ link.connect()
 samples. Fingers that are down together have different `id`s; a contact
 ends with one sample whose `touching` is false, where the finger lifted.
 
+The agent reports what the touchscreen sees, and a palm resting on the
+screen while the pen writes is a contact like any other. `PalmFilter` tells
+the fingers from it by the pen: a contact that starts while the pen is in
+range, or within half a second after it left, is the hand, and so is one
+that is down when the pen comes in range. Give it every pen and touch batch;
+both calls return the fingers' samples.
+
 ```ts
+import { PalmFilter } from "remlink/touch"
 import type { TouchSample } from "remlink/protocol"
 
-let fingers = new Map<number, TouchSample>()
-link.onTouch(samples => {
-  for (let s of samples) s.touching ? fingers.set(s.id, s) : fingers.delete(s.id)
-})
-link.onStatus(() => fingers.clear()) // a dropped link sends no last samples
+let palm = new PalmFilter()
+let fingers = new Map<number, TouchSample>() // the fingers down, by id
+function onFingers(samples: TouchSample[]) {
+  for (let s of samples) {
+    if (s.touching) fingers.set(s.id, s)
+    else {
+      fingers.delete(s.id)
+      if (!s.cancelled) tap(s.x, s.y) // a finger lifted here
+    }
+  }
+}
+link.onPen(samples => onFingers(palm.pen(samples)))
+link.onTouch(samples => onFingers(palm.touch(samples)))
 ```
 
-The agent reports what the touchscreen sees and leaves the meaning to you.
-A palm resting on the screen while the pen writes is a contact like any
-other: ignore touch while the pen samples say `inRange`, and for a moment
-after. Touch needs an agent that says `proto` 2 or more in its HELLO; an
-older one sends none.
+A last sample with `cancelled` set ends a contact that did not lift: the
+filter found it to be the hand, or the link dropped (or `disconnect()` was
+called) while it was down. The link ends every open contact that way, and
+the pen's stroke with a sample that is neither touching nor in range and
+`cancelled` too, so nothing stays down across a reconnect. A tap is a lift:
+check `cancelled` before taking the end of a contact or a stroke for one.
+Touch needs an agent that says `proto` 2 or more in its HELLO; an older one
+sends none.
 
 ## Device setup
 
@@ -174,7 +218,7 @@ scp device/probe/build/epaper_probe <host>:/tmp/ && ssh <host> /tmp/epaper_probe
 ## Development
 
 ```sh
-bun test         # protocol, strokes, gray-zlib, and the link against a fake agent
+bun test         # protocol, strokes, gray-zlib, the palm filter, and the link against a fake agent
 bun run check    # typecheck
 ```
 

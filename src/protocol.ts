@@ -1,8 +1,11 @@
 // The remlink wire protocol, PC side (docs/protocol.md is the spec; keep
 // device/src/protocol.h in step). Uses Uint8Array, DataView and TextDecoder.
 
-/** What HELLO's `proto` says of an agent built from these sources; 2 added TOUCH. */
-export const PROTOCOL_VERSION = 2
+/**
+ * What HELLO's `proto` says of an agent built from these sources: 2 added
+ * TOUCH, 3 the rectangles of SET_INK.
+ */
+export const PROTOCOL_VERSION = 3
 
 export const FRAME = {
   HELLO: 0x01,
@@ -63,6 +66,12 @@ export type PenSample = {
   eraser: boolean
   inRange: boolean
   sideButton: boolean
+  /**
+   * Set on the sample the link adds when it drops with the pen on or over
+   * the screen: the stroke ended, but the pen did not lift (so it is not a
+   * tap). Never set by the agent.
+   */
+  cancelled?: true
 }
 
 /**
@@ -83,6 +92,12 @@ export type TouchSample = {
   /** The contact's longer axis, 0..255 in the touchscreen's own units; 0 in the last sample. */
   size: number
   touching: boolean
+  /**
+   * Set on a last sample that is not a lift: the contact ended some other
+   * way (the link dropped; out of a PalmFilter, it proved to be the hand),
+   * so it is not a tap. Never set by the agent.
+   */
+  cancelled?: true
 }
 
 export type DeviceFrame =
@@ -239,9 +254,24 @@ export function encodeClear(waveform: Waveform = WAVEFORM.AUTO): Uint8Array {
   return f.bytes
 }
 
-export function encodeSetInk(on: boolean): Uint8Array {
-  let f = frame(FRAME.SET_INK, 1)
+/**
+ * Where the agent draws the pen's ink itself: nowhere (`on` false), the
+ * whole screen, or with `area` only strokes that start in one of its
+ * rectangles, as far as they stay in them. An agent before proto 3 ignores
+ * the rectangles.
+ */
+export function encodeSetInk(on: boolean, area: Rect[] = []): Uint8Array {
+  // Without rectangles, the frame of every protocol version.
+  let f = frame(FRAME.SET_INK, area.length ? 3 + area.length * 8 : 1)
   f.bytes[f.payload] = on ? 1 : 0
+  if (area.length) f.view.setUint16(f.payload + 1, area.length, true)
+  area.forEach((r, i) => {
+    let o = f.payload + 3 + i * 8
+    f.view.setUint16(o, r.x, true)
+    f.view.setUint16(o + 2, r.y, true)
+    f.view.setUint16(o + 4, r.w, true)
+    f.view.setUint16(o + 6, r.h, true)
+  })
   return f.bytes
 }
 
