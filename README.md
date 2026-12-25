@@ -65,8 +65,9 @@ bundler has to do.
   - `remlink/testing`: `fakeServer`, a fake tablet for an app's tests (see
     "Testing an app").
   - `remlink/solidrt` (`src/solidrt/`): for an app built on SolidRT, the
-    link as signals, the tablet's gray made on the GPU, and a SolidRT
-    subtree mirrored to the tablet (see "SolidRT"). Its tests are in
+    link as signals, the tablet's gray made on the GPU, a SolidRT subtree
+    mirrored to the tablet, and the pen's strokes drawn on the app's page
+    (see "SolidRT"). Its tests are in
     `tests/`.
 - `device/tools/client.ts`: a raw-protocol test client for the server
   (`bun run device:client [host] [--demo SECONDS] [--env NAME=VALUE ...]`;
@@ -360,6 +361,14 @@ package 'solid-js'").
   (the link, the capture's mount, a next request after a failed push). An
   app that draws next to the mirror awaits it to draw after it. Unmounting
   the component stops the mirror: nothing more is sent.
+- `createTabletInk()`, in a component body, keeps the pen's strokes for the
+  app's own page: `push(samples)` takes the samples that are ink,
+  `finished()`, `live()` and `hover()` are signals of the chunks so far, the
+  one being drawn and where the pen hovers (`remlink/strokes`), and
+  `clear()` forgets them all and returns the area to repaint, for
+  `requestPush`. `<Strokes chunks live hover />` draws them to match the
+  server's ink; an app with a store of its own uses it alone. See "The
+  pen's strokes" below.
 
 `Capture` is a LAYOUT component: it renders laid-out views, so it goes under
 a laid-out parent (any `<view>` in the window), never in a `d-*` subtree.
@@ -391,6 +400,45 @@ function Home() {
   )
 }
 ```
+
+### The pen's strokes
+
+The server draws the ink on the tablet; the app draws the same strokes on its
+page, so that its next push does not wipe them:
+
+```tsx
+let ink = createTabletInk()
+let pen = new PenRouter(targets)
+tablet.onPen(samples => {
+  let routed = pen.push(samples)
+  ink.push(routed.ink)
+  for (let id of routed.taps) if (id === "clear") mirror.requestPush(ink.clear())
+})
+
+<mirror.Capture>
+  <d-rect color="#fff" />
+  <Strokes chunks={ink.finished()} />
+  <Buttons />
+</mirror.Capture>
+// In the window, the stroke in progress and the pen's position too:
+<Strokes chunks={ink.finished()} live={ink.live()} hover={ink.hover()} />
+```
+
+- Strokes need no push: they are on the tablet already. Leave `live` out of
+  the capture, as the server draws it. A push over a stroke in progress
+  wipes what is not finished yet, so hold pushes there until `ink.live()`
+  is null.
+- Put the page's buttons after `Strokes`, over the ink: the server's ink
+  stays off them (`inkAreaWithout`), the samples of a stroke that crosses
+  one do not.
+- Strokes are drawn in the pixels of the samples pushed. On a turned page,
+  turn the samples before routing them (`penToViewer`, see "A turned page"),
+  and they line up with the capture. Turning the page does not turn the
+  strokes already kept.
+- The eraser is white ink, here as on the tablet: it covers whatever is
+  drawn before `Strokes`, a page's ruled lines included.
+
+### A pass of your own
 
 A pass of the app's own, e.g. a video frame, packed for the tablet and shown
 plain on the desktop:

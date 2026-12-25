@@ -1,6 +1,7 @@
 // remlink/solidrt: the glue a SolidRT app on the tablet needs, on top of
 // the rest of remlink. Its link (link.ts), the tablet's gray made on the
-// GPU (gray.ts), and a SolidRT subtree mirrored to the tablet (mirror.tsx).
+// GPU (gray.ts), a SolidRT subtree mirrored to the tablet (mirror.tsx), and
+// the pen's strokes on the app's own page (ink.tsx).
 //
 // It imports @solidrt/core and solid-js, optional peers of remlink: an app
 // without SolidRT never loads this entry point, and importing it there fails
@@ -11,3 +12,4 @@ export { createTabletLink, spawnSsh, type TabletLink, type TabletLinkOptions } f
 export { USB_HOST, type InkArea, type Link, type LinkOptions, type LinkStatus, type ServerProcess, type Spawn, type SpawnTarget } from "../link.ts"
 export { grayParams, grayShader, graySize, sendGrayTexture, type GrayLayout } from "./gray.ts"
 export { createTabletMirror, type TabletMirror, type TabletMirrorOptions } from "./mirror.tsx"
+export { createTabletInk, Strokes, type TabletInk } from "./ink.tsx"
