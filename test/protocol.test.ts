@@ -1,5 +1,23 @@
 import { test, expect } from "bun:test"
-import { FrameDecoder, encodeClear, encodeImage, encodeSetInk, rgbaToGray, rotateGrayCounterClockwise, ENCODING, FRAME, WAVEFORM } from "../src/protocol.ts"
+import {
+  FrameDecoder,
+  HostFrameDecoder,
+  encodeAck,
+  encodeBye,
+  encodeClear,
+  encodeHello,
+  encodeImage,
+  encodePen,
+  encodePing,
+  encodeSetInk,
+  encodeTouch,
+  rgbaToGray,
+  rotateGrayCounterClockwise,
+  ENCODING,
+  FRAME,
+  WAVEFORM,
+  type HostFrame,
+} from "../src/protocol.ts"
 import { grayZlib } from "../src/gray-zlib.ts"
 import { inflateSync } from "node:zlib"
 import { StrokeBuilder, ERASER_WIDTH, type Chunk } from "../src/strokes.ts"
@@ -67,6 +85,53 @@ test("the decoder reads HELLO, PEN, ACK and TOUCH even when split into tiny chun
     samples: [{ t: 42, x: 100, y: 200.5, pressure: 1, tiltX: -300, tiltY: 1200, distance: 7, touching: true, eraser: true, inRange: true, sideButton: false }],
   })
   expect(frames[2]).toEqual({ type: "ack", seq: 9 })
+})
+
+test("the agent-side encoders write those same bytes", () => {
+  let bytes = deviceBytes()
+  let frames = [
+    encodeHello({ proto: 1, width: 1404, height: 1872, firmware: "3.29.1.0", agent: "0.1.0" }),
+    encodePen([{ t: 42, x: 100, y: 200.5, pressure: 1, tiltX: -300, tiltY: 1200, distance: 7, touching: true, eraser: true, inRange: true, sideButton: false }]),
+    encodeAck(9),
+    encodeTouch([
+      { t: 50, id: 3, x: 700, y: 900.25, pressure: 0.2, size: 17, touching: true },
+      { t: 60, id: 3, x: 700, y: 900.25, pressure: 0, size: 0, touching: false },
+    ]),
+  ]
+  let joined = new Uint8Array(frames.reduce((n, f) => n + f.length, 0))
+  frames.reduce((o, f) => (joined.set(f, o), o + f.length), 0)
+  expect(Array.from(joined)).toEqual(Array.from(bytes.subarray(0, bytes.length - 8))) // all but the unknown frame
+})
+
+test("the host-frame decoder reads every PC frame back, however it is chunked", () => {
+  let data = new Uint8Array([5, 6, 7, 8, 9, 10])
+  let bytes = [
+    encodeImage(7, { x: 1, y: 2, w: 3, h: 2 }, data, ENCODING.RAW, WAVEFORM.PEN),
+    encodeClear(WAVEFORM.MONO),
+    encodeSetInk(true),
+    encodeSetInk(false),
+    encodeSetInk(true, [{ x: 0, y: 1500, w: 1404, h: 300 }, { x: 9, y: 8, w: 7, h: 6 }]),
+    encodePing(),
+    encodeBye(),
+    new Uint8Array([4, 0, 0, 0, 0x8f, 1, 2, 3]), // a type from a newer PC
+  ]
+  let stream = new Uint8Array(bytes.reduce((n, b) => n + b.length, 0))
+  bytes.reduce((o, b) => (stream.set(b, o), o + b.length), 0)
+  let d = new HostFrameDecoder()
+  let frames: HostFrame[] = []
+  for (let i = 0; i < stream.length; i += 3) frames.push(...d.push(stream.subarray(i, i + 3)))
+  expect(frames).toEqual([
+    { type: "image", seq: 7, rect: { x: 1, y: 2, w: 3, h: 2 }, encoding: ENCODING.RAW, waveform: WAVEFORM.PEN, data },
+    { type: "clear", waveform: WAVEFORM.MONO },
+    { type: "setInk", on: true, area: [] },
+    { type: "setInk", on: false, area: [] },
+    { type: "setInk", on: true, area: [{ x: 0, y: 1500, w: 1404, h: 300 }, { x: 9, y: 8, w: 7, h: 6 }] },
+    { type: "ping" },
+    { type: "bye" },
+    { type: "unknown", code: 0x8f },
+  ])
+  expect(() => new HostFrameDecoder().push(new Uint8Array([3, 0, 0, 0, FRAME.IMAGE, 1, 2]))).toThrow("short IMAGE frame")
+  expect(() => new HostFrameDecoder().push(new Uint8Array([4, 0, 0, 0, FRAME.SET_INK, 1, 1, 0]))).toThrow("short SET_INK frame")
 })
 
 test("an IMAGE frame has the layout the agent parses", () => {

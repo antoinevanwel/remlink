@@ -8,8 +8,12 @@ contact size) and sends grayscale images back, for the whole screen or any
 rectangle of it.
 
 The host side is TypeScript built on web-standard APIs (`Uint8Array`,
-`DataView`, `TextDecoder`, `CompressionStream`, web streams), and runs under
-Bun, Node or any runtime that has them.
+`DataView`, `TextEncoder`, `TextDecoder`, `CompressionStream`, web streams),
+and runs under Bun, Deno, Node (22.18 or later, which runs the `.ts` sources
+itself) or any runtime that has them. The sources use only TypeScript that
+erases to JavaScript (no enums, namespaces or parameter properties;
+`bun run check` enforces it), so stripping the types is all a runtime or
+bundler has to do.
 
 ## Contents
 
@@ -22,25 +26,38 @@ Bun, Node or any runtime that has them.
   the SSH session's stdin and stdout.
 - `src/`, the host side, one module per export:
   - `remlink/protocol`: frame encoders, `FrameDecoder`, the `ENCODING` and
-    `WAVEFORM` constants, and gray conversion helpers.
+    `WAVEFORM` constants, and gray helpers (`rgbaToGray`, `cropGray` for a
+    rect's bytes out of a screen of gray). Also the agent's side, for tests
+    and fakes: `encodeHello`, `encodePen`, `encodeTouch`, `encodeAck` and
+    `HostFrameDecoder`.
   - `remlink/link`: `createLink`, a session with reconnects and host
     fallback, status listeners, `onPen`, `onTouch` (see "Touch"), `onHello`,
     `setInk` (see "Ink"), `sendImage` (any rectangle of the screen, with
-    an optional fast `WAVEFORM` for video or animation; resolves once the
-    panel has shown it, so awaiting it paces the sender to the panel),
-    `sendPage` (the whole screen) and `clear`, then `disconnect` (asks the
-    agent to quit, which restores the tablet's UI) or `dispose` (kills it
-    at once, for teardown). You
-    supply `spawn(args)`, which starts `ssh` and returns its stdin, stdout
-    and stderr as web streams; `log` receives the agent's log lines (default
-    `console.log`) and `remoteCommand` overrides the launcher path on the
-    tablet.
+    an optional fast `WAVEFORM` for video or animation; resolves true once
+    the panel has shown it, so awaiting it paces the sender to the panel,
+    and false if the link dropped first or there is none: keep that area
+    dirty), `sendPage` (the whole screen) and `clear`, then `disconnect`
+    (asks the agent to quit, which restores the tablet's UI) or `dispose`
+    (kills it at once, for teardown). You supply `spawn(target)`, which
+    starts `ssh ...target.sshArgs` (or a fake: `target.host` and
+    `target.command` name what to start) and returns its stdin, stdout and
+    stderr as web streams; `log` receives the agent's log lines (default
+    `console.log`), `remoteCommand` overrides the launcher path on the
+    tablet, and `installHint` tells your user how to install the agent when
+    the tablet has none.
   - `remlink/strokes`: `StrokeBuilder`, pen samples to pressure-width
-    polyline chunks (the same width mapping as the agent's own ink).
+    polyline chunks (the same width mapping as the agent's own ink), and
+    how far the agent's ink reaches: `MAX_INK_REACH`, `inkBox` (see "Ink").
   - `remlink/touch`: `PalmFilter`, pen and touch samples in, the fingers'
     samples out (see "Touch").
-  - `remlink/gray-zlib`: page RGBA to the zlib gray IMAGE payload.
+  - `remlink/targets`: `PenRouter` and `TouchRouter`, the input routed to a
+    page's buttons (see "Targets").
+  - `remlink/rect`: `inRect`, `union`, `grow` and `clip` on `Rect`.
+  - `remlink/gray-zlib`: page RGBA to the zlib gray IMAGE payload, and
+    `deflate` for gray already at hand.
   - `remlink/pixels`: crop or pad a page to the exact screen size.
+  - `remlink/testing`: `fakeAgent`, a fake tablet for an app's tests (see
+    "Testing an app").
 - `device/tools/client.ts`: a raw-protocol test client for the agent
   (`bun run device:client [host] [--demo SECONDS] [--env NAME=VALUE ...]`;
   it prints every pen stroke and touch; type `p` pattern, `r` rectangle,
@@ -69,8 +86,8 @@ import { createLink, USB_HOST } from "remlink/link"
 
 let link = createLink({
   hosts: () => [USB_HOST, "my-tablet-wifi"], // SSH destinations, tried in order
-  spawn: args => {
-    let p = Bun.spawn(["ssh", ...args], { stdin: "pipe", stdout: "pipe", stderr: "pipe" })
+  spawn: ({ sshArgs }) => {
+    let p = Bun.spawn(["ssh", ...sshArgs], { stdin: "pipe", stdout: "pipe", stderr: "pipe" })
     return {
       stdin: new WritableStream({ write: c => void (p.stdin.write(c), p.stdin.flush()) }),
       stdout: p.stdout,
@@ -79,6 +96,7 @@ let link = createLink({
       status: async () => ({ code: await p.exited }),
     }
   },
+  installHint: "run `sh node_modules/remlink/device/deploy.sh`",
 })
 link.onStatus(s => console.log(s.state))
 link.onPen(samples => { /* ... */ })
@@ -108,6 +126,52 @@ The link keeps the setting. Call `setInk` whenever the page changes, also
 before the link is up: every agent it connects to is told, a new one
 starting with ink everywhere. Rectangles need an agent that says `proto` 3
 or more in its HELLO; an older one draws ink on the whole screen.
+
+The agent's ink is on the tablet only, so a page that does not keep a
+stroke has to paint over it. Every pixel the agent changes, the eraser's
+white included, lies within `MAX_INK_REACH` (12 px) of the line through a
+stroke's samples: the union of `inkBox(s.x, s.y)` over its touching samples,
+snapped out with `clip`, is the area to repaint.
+
+```ts
+import { inkBox } from "remlink/strokes"
+import { clip, union, type Rect } from "remlink/rect"
+
+let stray: Rect | null = null
+link.onPen(samples => {
+  for (let s of samples) if (s.touching) stray = union(stray, inkBox(s.x, s.y))
+})
+// later: repaint clip(stray, 1404, 1872), then stray = null
+```
+
+## Targets
+
+`PenRouter` and `TouchRouter` route input to a page's buttons, given as
+`{ id, rect }` targets. A pen-down on a target is a tap, fired at lift if
+the pen is still on it; a stroke that starts anywhere else is ink, also
+where it crosses a target, which matches how the agent settles ink at
+pen-down. A finger presses the target it lands on, at once. Neither takes a
+`cancelled` end for a tap or a press. Give `setInk` the page without its
+targets, so the agent leaves no ink on them.
+
+```ts
+import { PenRouter, TouchRouter } from "remlink/targets"
+import { StrokeBuilder } from "remlink/strokes"
+
+let targets = () => [{ id: "clear", rect: { x: 1200, y: 40, w: 160, h: 80 } }]
+let pen = new PenRouter(targets)
+let touch = new TouchRouter(targets)
+let strokes = new StrokeBuilder()
+link.onPen(samples => {
+  let { ink, taps } = pen.push(samples)
+  strokes.push(ink) // draw what it returns
+  for (let id of taps) press(id)
+  for (let id of touch.push(palm.pen(samples))) press(id)
+})
+link.onTouch(samples => {
+  for (let id of touch.push(palm.touch(samples))) press(id)
+})
+```
 
 ## Touch
 
@@ -150,6 +214,30 @@ the pen's stroke with a sample that is neither touching nor in range and
 check `cancelled` before taking the end of a contact or a stroke for one.
 Touch needs an agent that says `proto` 2 or more in its HELLO; an older one
 sends none.
+
+## Testing an app
+
+`fakeAgent()` from `remlink/testing` is a tablet for tests: pass its `spawn`
+to `createLink`. Each session it starts greets with HELLO, ACKs every IMAGE,
+quits on BYE and records the frames the PC sends, decoded (`received`:
+`image` with its rect, encoding, waveform and data, `setInk`, `clear`,
+`bye`, `ping`). It sends pen and touch samples, unset fields filled in, and
+drops the link with `drop()` or `exit(code)`. Options make it greet or ACK
+only when told to, stay up after BYE, make hosts unreachable, or have no
+agent installed.
+
+```ts
+import { createLink } from "remlink/link"
+import { fakeAgent } from "remlink/testing"
+
+let tablet = fakeAgent()
+let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
+link.connect()
+let session = await tablet.waitForSession()
+tablet.pen([{ x: 100, y: 200, touching: true }, { x: 100, y: 200 }]) // a tap
+await session.until(frames => frames.some(f => f.type === "image"))
+tablet.drop() // the link drops; the next session is waitForSession(2)
+```
 
 ## Device setup
 
@@ -218,7 +306,7 @@ scp device/probe/build/epaper_probe <host>:/tmp/ && ssh <host> /tmp/epaper_probe
 ## Development
 
 ```sh
-bun test         # protocol, strokes, gray-zlib, the palm filter, and the link against a fake agent
+bun test         # protocol, strokes, rects, gray-zlib, the palm filter, targets, and the link against the fake agent
 bun run check    # typecheck
 ```
 

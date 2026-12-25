@@ -3,8 +3,8 @@
 // images (docs/protocol.md). Hosts are tried in order (e.g. USB first, then
 // WiFi); a dropped link is retried until disconnect() is called.
 //
-// The caller supplies `spawn`, which starts `ssh` with the given arguments;
-// status changes go to onStatus listeners.
+// The caller supplies `spawn`, which starts the session (`ssh`, or a fake
+// in tests: remlink/testing); status changes go to onStatus listeners.
 
 import {
   FrameDecoder,
@@ -34,11 +34,21 @@ export interface AgentProcess {
   status(): Promise<{ code: number | null; signal?: string | null }>
 }
 
+/** What a Spawn is asked to start: `command` run on `host`. */
+export type SpawnTarget = {
+  /** The SSH destination, one of LinkOptions.hosts. */
+  host: string
+  /** The launcher on the tablet (LinkOptions.remoteCommand). */
+  command: string
+  /** The arguments for `ssh` that do it: options, then `host`, then `command`. */
+  sshArgs: string[]
+}
+
 /**
- * Starts `ssh` with `args`. May throw (e.g. ssh is not installed): the
- * message becomes that host's error.
+ * Starts a session on the tablet, usually `ssh ...target.sshArgs`. May
+ * throw (e.g. ssh is not installed): the message becomes that host's error.
  */
-export type Spawn = (args: string[]) => AgentProcess
+export type Spawn = (target: SpawnTarget) => AgentProcess
 
 export type LinkStatus =
   | { state: "idle" }
@@ -54,6 +64,11 @@ export type LinkOptions = {
   remoteCommand?: string
   /** The agent's own log lines (its stderr, filtered). Default: console.log. */
   log?: (line: string) => void
+  /**
+   * How the app's user installs the agent, added to the error when the
+   * tablet has none (e.g. "run `myapp tablet-setup`").
+   */
+  installHint?: string
 }
 
 /**
@@ -80,8 +95,8 @@ const AGENT_LOG = /remlink-agent|Wire:|Evdev:|PenReader:|TouchReader:|EpaperMode
 type Session = {
   proc: AgentProcess
   writer: WritableStreamDefaultWriter<Uint8Array>
-  /** Images sent and not yet ACKed: seq -> resolve. */
-  acks: Map<number, () => void>
+  /** Images sent and not yet ACKed: seq -> resolve (true: drawn). */
+  acks: Map<number, (drawn: boolean) => void>
   /** What the listeners have been told is on the screen: the contacts down, and the pen's last sample. */
   contacts: Map<number, TouchSample>
   pen: PenSample | null
@@ -144,10 +159,10 @@ export function createLink(options: LinkOptions) {
 
   /** Runs one SSH session on `host`, to its end. `live` turns false when disconnect() has given the run up. */
   async function attempt(host: string, live: () => boolean): Promise<{ connected: boolean; error?: string }> {
-    let args = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=3", host, remoteCommand]
+    let sshArgs = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=3", host, remoteCommand]
     let proc: AgentProcess
     try {
-      proc = options.spawn(args)
+      proc = options.spawn({ host, command: remoteCommand, sshArgs })
     } catch (e) {
       return { connected: false, error: `${host}: ${e instanceof Error ? e.message : e}` }
     }
@@ -170,7 +185,7 @@ export function createLink(options: LinkOptions) {
     }, HELLO_TIMEOUT_MS)
     let dispatch = (f: DeviceFrame) => {
       if (f.type === "ack") {
-        mine.acks.get(f.seq)?.()
+        mine.acks.get(f.seq)?.(true)
         mine.acks.delete(f.seq)
         return
       }
@@ -207,13 +222,13 @@ export function createLink(options: LinkOptions) {
     let exit = await proc.status()
     if (session === mine) session = null
     if (live()) release(mine)
-    // No ACK will come now: let those waiting for one go on.
-    for (let resolve of mine.acks.values()) resolve()
+    // No ACK will come now: those waiting for one learn it was not drawn.
+    for (let resolve of mine.acks.values()) resolve(false)
     mine.acks.clear()
     if (gotHello) return { connected: true }
     let error =
       exit.code === 127 || /No such file|not found/.test(lastLine)
-        ? "agent not installed on the tablet: run `bun run device:deploy`"
+        ? `remlink agent not installed on the tablet${options.installHint ? `: ${options.installHint}` : ""}`
         : lastLine || `ssh exited with ${exit.code ?? exit.signal}`
     return { connected: false, error: `${host}: ${error}` }
   }
@@ -241,29 +256,28 @@ export function createLink(options: LinkOptions) {
     if (id === runId) setStatus({ state: "idle" })
   }
 
-  function send(bytes: Uint8Array): Promise<void> {
-    if (!session) return Promise.reject(new Error("not connected"))
-    return session.writer.write(bytes)
-  }
-
   /**
    * Replaces `rect` of the screen with `data` (w*h bytes of 8-bit gray, 0
-   * black, 255 white, encoded as `encoding` says) and resolves when the
-   * tablet has drawn it, or when the link drops before it says so. Only
-   * that rectangle is refreshed, with `waveform`.
+   * black, 255 white, encoded as `encoding` says), refreshing only that
+   * rectangle, with `waveform`. Resolves true once the tablet has drawn it,
+   * false if it will not be: there is no link, or it dropped first. A
+   * caller that tracks what the screen shows keeps the area dirty on false.
+   * (A drop can also lose the ACK of an image that was drawn, so false
+   * means "not known to be drawn".) It never rejects.
    */
-  async function sendImage(rect: Rect, data: Uint8Array, encoding: Encoding, waveform: Waveform = WAVEFORM.AUTO): Promise<void> {
+  async function sendImage(rect: Rect, data: Uint8Array, encoding: Encoding, waveform: Waveform = WAVEFORM.AUTO): Promise<boolean> {
     let to = session
-    if (!to) throw new Error("not connected")
+    if (!to) return false
     let s = ++seq
-    let drawn = new Promise<void>(resolve => to.acks.set(s, resolve))
+    let drawn = new Promise<boolean>(resolve => to.acks.set(s, resolve))
     try {
       await to.writer.write(encodeImage(s, rect, data, encoding, waveform))
-    } catch (e) {
+    } catch {
+      // The session's stdin is gone: the link is dropping.
       to.acks.delete(s)
-      throw e
+      return false
     }
-    await drawn
+    return drawn
   }
 
   return {
@@ -332,10 +346,21 @@ export function createLink(options: LinkOptions) {
       ink = Array.isArray(area) ? area.map(r => ({ ...r })) : area
       if (session && status.state === "connected") session.writer.write(inkFrame()).catch(() => {})
     },
-    /** Fills the screen with white. */
-    clear: (waveform: Waveform = WAVEFORM.AUTO) => send(encodeClear(waveform)),
+    /**
+     * Fills the screen with white. Resolves true once the frame is on its
+     * way (the agent does not ACK it), false when there is no link.
+     */
+    async clear(waveform: Waveform = WAVEFORM.AUTO): Promise<boolean> {
+      if (!session) return false
+      try {
+        await session.writer.write(encodeClear(waveform))
+        return true
+      } catch {
+        return false
+      }
+    },
     sendImage,
-    /** Sends a full-screen page (zlib gray) and resolves when the tablet has drawn it. */
+    /** Sends a full-screen page (zlib gray); resolves as sendImage does. */
     sendPage: (zlibGray: Uint8Array, width: number, height: number, waveform: Waveform = WAVEFORM.AUTO) =>
       sendImage({ x: 0, y: 0, w: width, h: height }, zlibGray, ENCODING.ZLIB, waveform),
   }

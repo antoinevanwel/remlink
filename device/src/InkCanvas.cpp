@@ -59,7 +59,7 @@ bool InkCanvas::penSample(const PenSample &s) {
 
     bool eraser = s.flags & proto::kEraser;
     float pressure = float(s.pressure) / 4095.0f;
-    float w = eraser ? 24.0f : 1.5f + 4.5f * pressure;
+    float w = eraser ? kEraserWidth : kInkMinWidth + kInkPressureWidth * pressure;
     const QRect seg = QRectF(m_last, p).normalized().adjusted(-w, -w, w, w).toAlignedRect();
     const QRegion dirty = m_inkArea.intersected(seg);
     if (!dirty.isEmpty()) {

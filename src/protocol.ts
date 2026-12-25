@@ -1,5 +1,7 @@
-// The remlink wire protocol, PC side (docs/protocol.md is the spec; keep
-// device/src/protocol.h in step). Uses Uint8Array, DataView and TextDecoder.
+// The remlink wire protocol (docs/protocol.md is the spec; keep
+// device/src/protocol.h in step): the PC's encoders and FrameDecoder, and
+// for tests and fakes the agent's side, its encoders and HostFrameDecoder.
+// Uses Uint8Array, DataView, TextEncoder and TextDecoder.
 
 /**
  * What HELLO's `proto` says of an agent built from these sources: 2 added
@@ -107,23 +109,39 @@ export type DeviceFrame =
   | { type: "ack"; seq: number }
   | { type: "unknown"; code: number }
 
-const textDecoder = new TextDecoder()
+/** A frame from the PC to the agent, as HostFrameDecoder reads it. */
+export type HostFrame =
+  | { type: "image"; seq: number; rect: Rect; encoding: Encoding; waveform: Waveform; data: Uint8Array }
+  | { type: "clear"; waveform: Waveform }
+  | { type: "setInk"; on: boolean; area: Rect[] }
+  | { type: "bye" }
+  | { type: "ping" }
+  | { type: "unknown"; code: number }
 
-/** Accumulates stdout chunks from the agent and yields complete frames. */
-export class FrameDecoder {
+const textDecoder = new TextDecoder()
+const textEncoder = new TextEncoder()
+
+/** Splits a byte stream into frames, `parse` turning each one's type and payload into a value. */
+class FrameReader<F> {
   private buf = new Uint8Array(64 * 1024)
   private len = 0
 
-  push(chunk: Uint8Array): DeviceFrame[] {
+  private parse: (type: number, payload: Uint8Array) => F
+
+  constructor(parse: (type: number, payload: Uint8Array) => F) {
+    this.parse = parse
+  }
+
+  push(chunk: Uint8Array): F[] {
     this.append(chunk)
-    let frames: DeviceFrame[] = []
+    let frames: F[] = []
     let off = 0
     let view = new DataView(this.buf.buffer, this.buf.byteOffset, this.len)
     while (this.len - off >= 5) {
       let n = view.getUint32(off, true)
       if (n === 0 || n > MAX_FRAME) throw new Error(`remlink: bad frame length ${n}`)
       if (this.len - off - 4 < n) break
-      frames.push(parseFrame(this.buf[off + 4], this.buf.subarray(off + 5, off + 4 + n)))
+      frames.push(this.parse(this.buf[off + 4], this.buf.subarray(off + 5, off + 4 + n)))
       off += 4 + n
     }
     if (off > 0) {
@@ -144,6 +162,23 @@ export class FrameDecoder {
   }
 }
 
+/** Accumulates stdout chunks from the agent and yields complete frames. */
+export class FrameDecoder extends FrameReader<DeviceFrame> {
+  constructor() {
+    super(parseDeviceFrame)
+  }
+}
+
+/**
+ * Accumulates what the PC writes to the agent's stdin and yields complete
+ * frames: the agent's side of the protocol, for tests and fakes.
+ */
+export class HostFrameDecoder extends FrameReader<HostFrame> {
+  constructor() {
+    super(parseHostFrame)
+  }
+}
+
 /** The sample count of a PEN or TOUCH payload, having checked that it holds them all. */
 function sampleCount(name: string, p: Uint8Array, v: DataView, sampleBytes: number): number {
   let count = p.length >= 2 ? v.getUint16(0, true) : 0
@@ -151,7 +186,7 @@ function sampleCount(name: string, p: Uint8Array, v: DataView, sampleBytes: numb
   return count
 }
 
-function parseFrame(type: number, p: Uint8Array): DeviceFrame {
+function parseDeviceFrame(type: number, p: Uint8Array): DeviceFrame {
   let v = new DataView(p.buffer, p.byteOffset, p.byteLength)
   switch (type) {
     case FRAME.HELLO: {
@@ -211,6 +246,43 @@ function parseFrame(type: number, p: Uint8Array): DeviceFrame {
     case FRAME.ACK:
       if (p.length < 4) throw new Error(`remlink: short ACK frame (${p.length} bytes)`)
       return { type: "ack", seq: v.getUint32(0, true) }
+    default:
+      return { type: "unknown", code: type }
+  }
+}
+
+function short(name: string, p: Uint8Array): Error {
+  return new Error(`remlink: short ${name} frame (${p.length} bytes)`)
+}
+
+function parseHostFrame(type: number, p: Uint8Array): HostFrame {
+  let v = new DataView(p.buffer, p.byteOffset, p.byteLength)
+  let rect = (o: number): Rect => ({ x: v.getUint16(o, true), y: v.getUint16(o + 2, true), w: v.getUint16(o + 4, true), h: v.getUint16(o + 6, true) })
+  switch (type) {
+    case FRAME.IMAGE:
+      if (p.length < 14) throw short("IMAGE", p)
+      return {
+        type: "image",
+        seq: v.getUint32(0, true),
+        rect: rect(4),
+        encoding: p[12] as Encoding,
+        waveform: p[13] as Waveform,
+        // A copy: the decoder reuses its buffer.
+        data: p.slice(14),
+      }
+    case FRAME.CLEAR:
+      // An empty CLEAR is the default refresh, as the agent reads it.
+      return { type: "clear", waveform: (p[0] ?? WAVEFORM.AUTO) as Waveform }
+    case FRAME.SET_INK: {
+      if (p.length < 1) throw short("SET_INK", p)
+      let count = p.length >= 3 ? v.getUint16(1, true) : 0
+      if (count > 0 && p.length < 3 + count * 8) throw short("SET_INK", p)
+      return { type: "setInk", on: p[0] !== 0, area: Array.from({ length: count }, (_, i) => rect(3 + i * 8)) }
+    }
+    case FRAME.BYE:
+      return { type: "bye" }
+    case FRAME.PING:
+      return { type: "ping" }
     default:
       return { type: "unknown", code: type }
   }
@@ -297,6 +369,22 @@ export function rgbaToGray(rgba: Uint8Array, width: number, height: number): Uin
 }
 
 /**
+ * The bytes of `r` out of a one-byte-per-pixel image `width` pixels wide
+ * (e.g. a full screen of gray): an IMAGE's data for that rect. `r` must lie
+ * within the image (clip in remlink/rect). A full-width rect is returned
+ * without a copy, as a view into `gray`.
+ */
+export function cropGray(gray: Uint8Array<ArrayBuffer>, width: number, r: Rect): Uint8Array<ArrayBuffer> {
+  if (r.x === 0 && r.w === width) return gray.subarray(r.y * width, (r.y + r.h) * width)
+  let out = new Uint8Array(r.w * r.h)
+  for (let row = 0; row < r.h; row++) {
+    let from = (r.y + row) * width + r.x
+    out.set(gray.subarray(from, from + r.w), row * r.w)
+  }
+  return out
+}
+
+/**
  * Rotates a one-byte-per-pixel image a quarter turn counterclockwise: a
  * width x height image becomes height x width. It undoes the landscape
  * view's clockwise turn, bringing a captured landscape page back into the
@@ -310,4 +398,67 @@ export function rotateGrayCounterClockwise(gray: Uint8Array, width: number, heig
     for (let c = 0; c < height; c++, j++) out[j] = gray[c * width + col]
   }
   return out
+}
+
+// The agent's side: the frames device/src/Wire.cpp writes, for tests and
+// fakes (FrameDecoder reads them back).
+
+/** A HELLO frame, the agent's greeting. */
+export function encodeHello(hello: Omit<Hello, "type">): Uint8Array {
+  let firmware = textEncoder.encode(hello.firmware)
+  let agent = textEncoder.encode(hello.agent)
+  if (firmware.length > 255 || agent.length > 255) throw new Error("remlink: HELLO strings are at most 255 bytes")
+  let { bytes, view, payload: o } = frame(FRAME.HELLO, 9 + 1 + firmware.length + 1 + agent.length)
+  bytes.set(textEncoder.encode("RMKD"), o)
+  bytes[o + 4] = hello.proto
+  view.setUint16(o + 5, hello.width, true)
+  view.setUint16(o + 7, hello.height, true)
+  bytes[o + 9] = firmware.length
+  bytes.set(firmware, o + 10)
+  bytes[o + 10 + firmware.length] = agent.length
+  bytes.set(agent, o + 11 + firmware.length)
+  return bytes
+}
+
+/** A PEN frame. Positions are rounded to the wire's 1/16 pixel, pressure to its 4096 steps. */
+export function encodePen(samples: PenSample[]): Uint8Array {
+  let { bytes, view, payload } = frame(FRAME.PEN, 2 + samples.length * PEN_SAMPLE_BYTES)
+  view.setUint16(payload, samples.length, true)
+  samples.forEach((s, i) => {
+    let o = payload + 2 + i * PEN_SAMPLE_BYTES
+    view.setUint32(o, s.t, true)
+    view.setUint16(o + 4, Math.round(s.x * SUBPIXEL), true)
+    view.setUint16(o + 6, Math.round(s.y * SUBPIXEL), true)
+    view.setUint16(o + 8, Math.round(s.pressure * MAX_PRESSURE), true)
+    view.setInt16(o + 10, s.tiltX, true)
+    view.setInt16(o + 12, s.tiltY, true)
+    bytes[o + 14] = s.distance
+    bytes[o + 15] =
+      (s.touching ? FLAG.TOUCHING : 0) | (s.eraser ? FLAG.ERASER : 0) | (s.inRange ? FLAG.IN_RANGE : 0) | (s.sideButton ? FLAG.SIDE_BUTTON : 0)
+  })
+  return bytes
+}
+
+/** A TOUCH frame. Positions are rounded to the wire's 1/16 pixel, pressure to its 256 steps. */
+export function encodeTouch(samples: TouchSample[]): Uint8Array {
+  let { bytes, view, payload } = frame(FRAME.TOUCH, 2 + samples.length * TOUCH_SAMPLE_BYTES)
+  view.setUint16(payload, samples.length, true)
+  samples.forEach((s, i) => {
+    let o = payload + 2 + i * TOUCH_SAMPLE_BYTES
+    view.setUint32(o, s.t, true)
+    view.setUint16(o + 4, Math.round(s.x * SUBPIXEL), true)
+    view.setUint16(o + 6, Math.round(s.y * SUBPIXEL), true)
+    bytes[o + 8] = Math.round(s.pressure * MAX_TOUCH_PRESSURE)
+    bytes[o + 9] = s.size
+    bytes[o + 10] = s.id
+    bytes[o + 11] = s.touching ? FLAG.TOUCHING : 0
+  })
+  return bytes
+}
+
+/** An ACK frame: the IMAGE with this `seq` has been drawn. */
+export function encodeAck(seq: number): Uint8Array {
+  let f = frame(FRAME.ACK, 4)
+  f.view.setUint32(f.payload, seq, true)
+  return f.bytes
 }

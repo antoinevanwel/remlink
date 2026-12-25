@@ -10,7 +10,10 @@
     "./strokes": "./src/strokes.ts",
     "./touch": "./src/touch.ts",
     "./pixels": "./src/pixels.ts",
-    "./gray-zlib": "./src/gray-zlib.ts"
+    "./gray-zlib": "./src/gray-zlib.ts",
+    "./rect": "./src/rect.ts",
+    "./targets": "./src/targets.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "test": "bun test",

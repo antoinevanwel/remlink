@@ -22,7 +22,11 @@ export class PalmFilter {
   private penInRange = false
   private penLeftAt = -Infinity
 
-  constructor(private palmMs = PALM_MS) {}
+  private palmMs: number
+
+  constructor(palmMs = PALM_MS) {
+    this.palmMs = palmMs
+  }
 
   /**
    * The pen's samples: its range is the palm signal. Returns a last sample,

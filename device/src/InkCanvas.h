@@ -14,6 +14,13 @@
 #include <QQuickPaintedItem>
 #include <QRegion>
 
+// Stroke widths in pixels, with round caps: a pen stroke is kInkMinWidth +
+// kInkPressureWidth * pressure (0..1) wide, the eraser kEraserWidth.
+// src/strokes.ts mirrors them (ERASER_WIDTH, inkWidth, MAX_INK_REACH).
+constexpr float kInkMinWidth = 1.5f;
+constexpr float kInkPressureWidth = 4.5f;
+constexpr float kEraserWidth = 24.0f;
+
 class InkCanvas : public QQuickPaintedItem {
     Q_OBJECT
 public:
