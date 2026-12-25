@@ -1,7 +1,7 @@
 # remlink
 
 Use a reMarkable 2 as a pen tablet and second screen for a program on your
-computer. The tablet runs a small agent in place of its own UI; the
+computer. The tablet runs a small server in place of its own UI; the
 computer reaches it over SSH (USB or WiFi), receives pen samples (position,
 pressure, tilt, eraser) and touches (every finger, with pressure and
 contact size) and sends grayscale images back, for the whole screen or any
@@ -17,17 +17,17 @@ bundler has to do.
 
 ## Contents
 
-- `device/`: the agent (C++17, Qt 6 from the reMarkable SDK) and its
-  launcher `run.sh`, which freezes the stock UI (xochitl) for the session
-  and always brings it back. The agent draws xochitl's screen back before it
-  quits, so xochitl resumes where it was, without its loading screen or the
-  passcode (the header of `run.sh` has the details).
+- `device/`: the server, `remlink-server` (C++17, Qt 6 from the reMarkable
+  SDK), and its launcher `run.sh`, which freezes the stock UI (xochitl) for
+  the session and always brings it back. The server draws xochitl's screen
+  back before it quits, so xochitl resumes where it was, without its loading
+  screen or the passcode (the header of `run.sh` has the details).
 - `docs/protocol.md`: the wire protocol, binary and length-prefixed, over
   the SSH session's stdin and stdout.
 - `src/`, the host side, one module per export:
   - `remlink/protocol`: frame encoders, `FrameDecoder`, the `ENCODING` and
     `WAVEFORM` constants, and gray helpers (`rgbaToGray`, `cropGray` for a
-    rect's bytes out of a screen of gray). Also the agent's side, for tests
+    rect's bytes out of a screen of gray). Also the server's side, for tests
     and fakes: `encodeHello`, `encodePen`, `encodeTouch`, `encodeAck` and
     `HostFrameDecoder`.
   - `remlink/link`: `createLink`, a session with reconnects and host
@@ -37,17 +37,17 @@ bundler has to do.
     the panel has shown it, so awaiting it paces the sender to the panel,
     and false if the link dropped first or there is none: keep that area
     dirty), `sendPage` (the whole screen) and `clear`, then `disconnect`
-    (asks the agent to quit, which restores the tablet's UI) or `dispose`
+    (asks the server to quit, which restores the tablet's UI) or `dispose`
     (kills it at once, for teardown). You supply `spawn(target)`, which
     starts `ssh ...target.sshArgs` (or a fake: `target.host` and
     `target.command` name what to start) and returns its stdin, stdout and
-    stderr as web streams; `log` receives the agent's log lines (default
+    stderr as web streams; `log` receives the server's log lines (default
     `console.log`), `remoteCommand` overrides the launcher path on the
-    tablet, and `installHint` tells your user how to install the agent when
+    tablet, and `installHint` tells your user how to install the server when
     the tablet has none.
   - `remlink/strokes`: `StrokeBuilder`, pen samples to pressure-width
-    polyline chunks (the same width mapping as the agent's own ink), and
-    how far the agent's ink reaches: `MAX_INK_REACH`, `inkBox` (see "Ink").
+    polyline chunks (the same width mapping as the server's own ink), and
+    how far the server's ink reaches: `MAX_INK_REACH`, `inkBox` (see "Ink").
   - `remlink/touch`: `PalmFilter`, pen and touch samples in, the fingers'
     samples out (see "Touch").
   - `remlink/targets`: `PenRouter` and `TouchRouter`, the input routed to a
@@ -62,9 +62,9 @@ bundler has to do.
     back to the tablet's pixels for a landscape page), and `deflate` for
     gray already at hand.
   - `remlink/pixels`: crop or pad a page to the exact screen size.
-  - `remlink/testing`: `fakeAgent`, a fake tablet for an app's tests (see
+  - `remlink/testing`: `fakeServer`, a fake tablet for an app's tests (see
     "Testing an app").
-- `device/tools/client.ts`: a raw-protocol test client for the agent
+- `device/tools/client.ts`: a raw-protocol test client for the server
   (`bun run device:client [host] [--demo SECONDS] [--env NAME=VALUE ...]`;
   it prints every pen stroke and touch; type `p` pattern, `r` rectangle,
   `c` clear, `i` toggle ink, `a` ink only in a box, `q` quit).
@@ -82,9 +82,9 @@ build step:
 bun add github:antoinevanwel/remlink
 ```
 
-To put the agent on the tablet from a project that depends on remlink, run
+To put the server on the tablet from a project that depends on remlink, run
 `sh node_modules/remlink/device/deploy.sh [host]`: it downloads the prebuilt
-agent (see "Device setup"). Building the agent is done from a clone of this
+server (see "Device setup"). Building the server is done from a clone of this
 repository.
 
 ```ts
@@ -112,12 +112,12 @@ link.connect()
 
 ## Ink
 
-The agent draws the pen's ink itself, so writing has no lag; the PC gets the
+The server draws the pen's ink itself, so writing has no lag; the PC gets the
 same strokes as samples and draws them into its own copy of the page. Where
-the agent does that is yours to say, with `link.setInk`:
+the server does that is yours to say, with `link.setInk`:
 
 ```ts
-link.setInk(true)   // on the whole screen: how an agent starts
+link.setInk(true)   // on the whole screen: how a server starts
 link.setInk(false)  // nowhere: the PC alone paints
 link.setInk([{ x: 0, y: 1400, w: 1404, h: 320 }])  // in a writing box
 ```
@@ -129,12 +129,12 @@ switch to its pen mode there. The pen is reported everywhere all the same:
 `onPen` still gets the tap on the button.
 
 The link keeps the setting. Call `setInk` whenever the page changes, also
-before the link is up: every agent it connects to is told, a new one
-starting with ink everywhere. Rectangles need an agent that says `proto` 3
+before the link is up: every server it connects to is told, a new one
+starting with ink everywhere. Rectangles need a server that says `proto` 3
 or more in its HELLO; an older one draws ink on the whole screen.
 
-The agent's ink is on the tablet only, so a page that does not keep a
-stroke has to paint over it. Every pixel the agent changes, the eraser's
+The server's ink is on the tablet only, so a page that does not keep a
+stroke has to paint over it. Every pixel the server changes, the eraser's
 white included, lies within `MAX_INK_REACH` (12 px) of the line through a
 stroke's samples: the union of `inkBox(s.x, s.y)` over its touching samples,
 snapped out with `clip`, is the area to repaint.
@@ -155,13 +155,13 @@ link.onPen(samples => {
 `PenRouter` and `TouchRouter` route input to a page's buttons, given as
 `{ id, rect }` targets. A pen-down on a target is a tap, fired at lift if
 the pen is still on it; a stroke that starts anywhere else is ink, also
-where it crosses a target, which matches how the agent settles ink at
+where it crosses a target, which matches how the server settles ink at
 pen-down. A finger presses the target it lands on, at once. Neither takes a
 `cancelled` end for a tap or a press. `inkAreaWithout` gives the screen
-without the targets as rectangles for `setInk`, so the agent leaves no ink
+without the targets as rectangles for `setInk`, so the server leaves no ink
 on them; call it again whenever the targets change. It keeps a margin of a
 pixel around each target (the `margin` argument), so that no pen-down that
-taps a target is inked, the agent rounding the pen's position where the
+taps a target is inked, the server rounding the pen's position where the
 router does not.
 
 ```ts
@@ -222,7 +222,7 @@ link.onTouch(samples => {
 samples. Fingers that are down together have different `id`s; a contact
 ends with one sample whose `touching` is false, where the finger lifted.
 
-The agent reports what the touchscreen sees, and a palm resting on the
+The server reports what the touchscreen sees, and a palm resting on the
 screen while the pen writes is a contact like any other. `PalmFilter` tells
 the fingers from it by the pen: a contact that starts while the pen is in
 range, or within half a second after it left, is the hand, and so is one
@@ -254,25 +254,25 @@ called) while it was down. The link ends every open contact that way, and
 the pen's stroke with a sample that is neither touching nor in range and
 `cancelled` too, so nothing stays down across a reconnect. A tap is a lift:
 check `cancelled` before taking the end of a contact or a stroke for one.
-Touch needs an agent that says `proto` 2 or more in its HELLO; an older one
+Touch needs a server that says `proto` 2 or more in its HELLO; an older one
 sends none.
 
 ## Testing an app
 
-`fakeAgent()` from `remlink/testing` is a tablet for tests: pass its `spawn`
+`fakeServer()` from `remlink/testing` is a tablet for tests: pass its `spawn`
 to `createLink`. Each session it starts greets with HELLO, ACKs every IMAGE,
 quits on BYE and records the frames the PC sends, decoded (`received`:
 `image` with its rect, encoding, waveform and data, `setInk`, `clear`,
 `bye`, `ping`). It sends pen and touch samples, unset fields filled in, and
 drops the link with `drop()` or `exit(code)`. Options make it greet or ACK
 only when told to, stay up after BYE, make hosts unreachable, or have no
-agent installed.
+server installed.
 
 ```ts
 import { createLink } from "remlink/link"
-import { fakeAgent } from "remlink/testing"
+import { fakeServer } from "remlink/testing"
 
-let tablet = fakeAgent()
+let tablet = fakeServer()
 let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
 link.connect()
 let session = await tablet.waitForSession()
@@ -290,14 +290,14 @@ Prerequisites: key-based SSH access to the tablet (the link uses
 address (`HostKeyAlias 10.11.99.1` lets both share one host key).
 
 ```sh
-bun run device:deploy [host]     # copy the agent and run.sh to /home/root/remlink
+bun run device:deploy [host]     # copy the server and run.sh to /home/root/remlink
 bun run device:client [host]     # try it: prints HELLO and pen strokes
 ```
 
-`device:deploy` downloads the prebuilt agent of the package's version from
+`device:deploy` downloads the prebuilt server of the package's version from
 its GitHub Release (a `vX.Y.Z` tag publishes one), so no SDK is needed.
-`REMLINK_AGENT=path/to/remlink-agent` deploys another agent binary instead.
-To build the agent yourself:
+`REMLINK_SERVER=path/to/remlink-server` deploys another server binary instead.
+To build the server yourself:
 
 ```sh
 bun run device:sdk               # once: the reMarkable SDK into device/sdk/ (1.4 GB)
@@ -305,13 +305,13 @@ bun run device:build             # cross-compile it
 bun run device:deploy-build [host]  # deploy that build instead of the release
 ```
 
-`device/sdk.sh` pins the toolchain for firmware 3.29.1.0 (its agent also
+`device/sdk.sh` pins the toolchain for firmware 3.29.1.0 (its server also
 runs on 3.29.2.1); its header says how to install another. `REMARKABLE_SDK`
 points `device:build` at an SDK installed elsewhere. The SDK bakes in the
 absolute path it was installed to: after moving or renaming the project,
 delete `device/sdk/` and `device/build/` and run `device:sdk` again.
 
-The agent reads these environment variables (pass them with the test
+The server reads these environment variables (pass them with the test
 client's `--env`):
 
 - `REMLINK_PEN_STRATEGY`: how ink switches the e-paper to its fast pen mode,
@@ -325,14 +325,14 @@ client's `--env`):
   `/dev/input/event2`). Without one the session runs without touch.
 - `REMLINK_TOUCH_MAP`: the same for the touchscreen's axes (default `u,1-v`,
   the rM2's).
-- `REMLINK_GRAB_DEVICES`: input devices the agent does not read, grabbed for
+- `REMLINK_GRAB_DEVICES`: input devices the server does not read, grabbed for
   the session all the same so the thawed xochitl doesn't replay their input
   (default `/dev/input/event0`, the power key). The pen and the touchscreen
   are grabbed by their readers.
 
 `run.sh` sets `REMLINK_FROZEN_XOCHITL` and `REMLINK_RESTORED_MARKER` itself.
 
-After a firmware update, check the agent's log (its stderr) at the start of
+After a firmware update, check the server's log (its stderr) at the start of
 a session: `captured xochitl's screen` means the screen restore still
 works. If it says `cannot restore xochitl's screen`, the session still
 runs, but xochitl is restarted at the end (loading screen, passcode).
@@ -348,7 +348,7 @@ scp device/probe/build/epaper_probe <host>:/tmp/ && ssh <host> /tmp/epaper_probe
 ## Development
 
 ```sh
-bun test         # protocol, strokes, rects, orientation, gray-zlib, the palm filter, targets, and the link against the fake agent
+bun test         # protocol, strokes, rects, orientation, gray-zlib, the palm filter, targets, and the link against the fake server
 bun run check    # typecheck
 ```
 

@@ -3,7 +3,7 @@
 # called "codex") into device/sdk/, where build.sh finds it. About 1.4 GB
 # installed, plus a 330 MB download.
 #
-# Pinned to the toolchain for firmware 3.29.1.0, which also builds an agent
+# Pinned to the toolchain for firmware 3.29.1.0, which also builds a server
 # that runs on 3.29.2.1. For another firmware, take the toolchain URL from
 # developer.remarkable.com, delete device/sdk/ and run this with SDK_URL set.
 # SDK_INSTALLER=path/to/toolchain.sh installs from a file already on disk.

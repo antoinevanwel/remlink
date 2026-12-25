@@ -1,8 +1,8 @@
-// An evdev input device, taken for the agent alone (EVIOCGRAB). xochitl is
+// An evdev input device, taken for the server alone (EVIOCGRAB). xochitl is
 // frozen during a session, not stopped (run.sh), and it keeps its input
 // devices open: without the grab, the kernel queues every tap and stroke for
 // it and the thawed xochitl replays them into whatever document is open. The
-// grab ends when the fd closes, so also when the agent dies.
+// grab ends when the fd closes, so also when the server dies.
 //
 // On its own an EvdevDevice discards what it reads (the power key).
 // PenReader and TouchReader derive from it to make samples of the events.
@@ -38,7 +38,7 @@ protected:
     int absMax(int axis, int fallback) const;
     int absValue(int axis, int fallback) const;
     bool keyDown(int key, bool fallback) const;
-    // When `e` happened, in ms since the agent started: PEN and TOUCH share
+    // When `e` happened, in ms since the server started: PEN and TOUCH share
     // this clock.
     uint32_t timeMs(const input_event &e) const;
     static uint32_t nowMs();

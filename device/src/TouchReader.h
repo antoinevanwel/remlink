@@ -1,5 +1,5 @@
 // Reads the touchscreen straight from evdev (multi-touch protocol B: one
-// slot per finger), like PenReader the pen: the agent holds the device's
+// slot per finger), like PenReader the pen: the server holds the device's
 // grab, so Qt's own touch handling sees nothing, and this keeps every
 // contact with its pressure and size, on the pen's clock.
 //
@@ -14,7 +14,7 @@
 #include <vector>
 
 struct TouchSample {
-    uint32_t tMs = 0;      // ms since the agent started (monotonic)
+    uint32_t tMs = 0;      // ms since the server started (monotonic)
     float x = 0, y = 0;    // screen pixels
     uint8_t pressure = 0;  // 0..255
     uint8_t size = 0;      // the contact's longer axis, 0..255 in the touchscreen's units

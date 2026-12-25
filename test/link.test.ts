@@ -1,12 +1,12 @@
 import { test, expect } from "bun:test"
 import { createLink, type LinkStatus } from "../src/link.ts"
 import { ENCODING, WAVEFORM } from "../src/protocol.ts"
-import { fakeAgent } from "../src/testing.ts"
+import { fakeServer } from "../src/testing.ts"
 
 const tick = () => new Promise(r => setTimeout(r, 0))
 
 test("connects, reports HELLO, delivers pen samples and resolves sendPage true on ACK", async () => {
-  let tablet = fakeAgent({ ackImages: false })
+  let tablet = fakeServer({ ackImages: false })
   let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
   let states: LinkStatus["state"][] = []
   link.onStatus(s => states.push(s.state))
@@ -41,13 +41,13 @@ test("connects, reports HELLO, delivers pen samples and resolves sendPage true o
   link.disconnect()
   await session.waitForFrames(2)
   expect(session.received[1].type).toBe("bye")
-  expect(session.ended).toBe(true) // the agent quits on BYE
+  expect(session.ended).toBe(true) // the server quits on BYE
   await tick()
   expect(states).toEqual(["connecting", "connected", "idle"])
 })
 
 test("a host that cannot be started falls through to the next one", async () => {
-  let tablet = fakeAgent()
+  let tablet = fakeServer()
   let link = createLink({
     hosts: () => ["usb", "wifi"],
     spawn: target => {
@@ -68,7 +68,7 @@ test("a host that cannot be started falls through to the next one", async () => 
 })
 
 test("an unreachable host falls through too, as ssh fails on it", async () => {
-  let tablet = fakeAgent({ reachable: host => host === "wifi" })
+  let tablet = fakeServer({ reachable: host => host === "wifi" })
   let link = createLink({ hosts: () => ["usb", "wifi"], spawn: tablet.spawn, log: () => {} })
   link.connect()
   await tablet.waitForSession(2)
@@ -78,10 +78,10 @@ test("an unreachable host falls through too, as ssh fails on it", async () => {
   link.dispose()
 })
 
-test("a tablet without the agent is reported as such, with the app's hint", async () => {
+test("a tablet without the server is reported as such, with the app's hint", async () => {
   let errors: string[] = []
   for (let installHint of [undefined, "run `myapp setup`"]) {
-    let tablet = fakeAgent({ installed: false })
+    let tablet = fakeServer({ installed: false })
     let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {}, installHint })
     link.onStatus(s => s.state === "error" && errors.push(s.message))
     link.connect()
@@ -89,11 +89,11 @@ test("a tablet without the agent is reported as such, with the app's hint", asyn
     await tick()
     link.dispose()
   }
-  expect(errors).toEqual(["tablet: remlink agent not installed on the tablet", "tablet: remlink agent not installed on the tablet: run `myapp setup`"])
+  expect(errors).toEqual(["tablet: remlink server not installed on the tablet", "tablet: remlink server not installed on the tablet: run `myapp setup`"])
 })
 
 test("sendImage sends one rectangle and resolves true on its ACK", async () => {
-  let tablet = fakeAgent({ ackImages: false })
+  let tablet = fakeServer({ ackImages: false })
   let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
   link.connect()
   let session = await tablet.waitForSession()
@@ -116,7 +116,7 @@ test("sendImage sends one rectangle and resolves true on its ACK", async () => {
 })
 
 test("delivers touch samples to onTouch listeners until they unsubscribe", async () => {
-  let tablet = fakeAgent()
+  let tablet = fakeServer()
   let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
   let seen: { id: number; x: number; y: number; touching: boolean }[] = []
   let off = link.onTouch(samples => seen.push(...samples))
@@ -137,7 +137,7 @@ test("delivers touch samples to onTouch listeners until they unsubscribe", async
 })
 
 test("a dropped link stops reading connected, and an image it leaves unACKed resolves false", async () => {
-  let tablet = fakeAgent({ ackImages: false })
+  let tablet = fakeServer({ ackImages: false })
   let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
   link.connect()
   let session = await tablet.waitForSession()
@@ -156,7 +156,7 @@ test("a dropped link stops reading connected, and an image it leaves unACKed res
 })
 
 test("a session winding down after disconnect() leaves the next one alone", async () => {
-  let tablet = fakeAgent({ exitOnBye: false })
+  let tablet = fakeServer({ exitOnBye: false })
   let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
   let states: LinkStatus["state"][] = []
   link.onStatus(s => states.push(s.state))
@@ -186,7 +186,7 @@ test("a session winding down after disconnect() leaves the next one alone", asyn
 })
 
 test("a session that says HELLO after disconnect() does not turn the status back to connected", async () => {
-  let tablet = fakeAgent({ greet: false, exitOnBye: false })
+  let tablet = fakeServer({ greet: false, exitOnBye: false })
   let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
   link.connect()
   let session = await tablet.waitForSession()
@@ -198,24 +198,24 @@ test("a session that says HELLO after disconnect() does not turn the status back
   link.dispose()
 })
 
-test("agent log lines are passed on whole, however stderr is chunked", async () => {
-  let tablet = fakeAgent({ greet: false })
+test("server log lines are passed on whole, however stderr is chunked", async () => {
+  let tablet = fakeServer({ greet: false })
   let lines: string[] = []
   let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: line => lines.push(line) })
   link.connect()
   let session = await tablet.waitForSession()
-  session.log("Warning: Permanently added the host key\nremlink-agent: cap")
+  session.log("Warning: Permanently added the host key\nremlink-server: cap")
   session.log("tured xochitl's screen\nTouchReader: /dev/input/event2 max 1403 1871")
   await tick()
   session.exit(0)
   await tick()
   await tick()
-  expect(lines).toEqual(["remlink-agent: captured xochitl's screen", "TouchReader: /dev/input/event2 max 1403 1871"])
+  expect(lines).toEqual(["remlink-server: captured xochitl's screen", "TouchReader: /dev/input/event2 max 1403 1871"])
   link.dispose()
 })
 
-test("the ink area is kept by the link and told to every agent it connects to", async () => {
-  let tablet = fakeAgent()
+test("the ink area is kept by the link and told to every server it connects to", async () => {
+  let tablet = fakeServer()
   let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
   let box = [{ x: 0, y: 1500, w: 1404, h: 300 }]
   link.setInk(box) // before there is a link at all
@@ -234,15 +234,15 @@ test("the ink area is kept by the link and told to every agent it connects to", 
   link.setInk([{ x: 1, y: 2, w: 3, h: 4 }])
   await first.waitForFrames(4)
 
-  tablet.drop() // the link drops; a new agent starts with ink everywhere
+  tablet.drop() // the link drops; a new server starts with ink everywhere
   let second = await tablet.waitForSession(2)
   await second.waitForFrames(1)
   expect(second.received[0]).toEqual({ type: "setInk", on: true, area: [{ x: 1, y: 2, w: 3, h: 4 }] })
   link.dispose()
 }, 10000)
 
-test("an agent is told nothing while ink is everywhere, its own default", async () => {
-  let tablet = fakeAgent()
+test("a server is told nothing while ink is everywhere, its own default", async () => {
+  let tablet = fakeServer()
   let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
   link.connect()
   let session = await tablet.waitForSession()
@@ -253,7 +253,7 @@ test("an agent is told nothing while ink is everywhere, its own default", async 
 })
 
 test("a dropped link ends the contacts and the stroke it leaves open", async () => {
-  let tablet = fakeAgent()
+  let tablet = fakeServer()
   let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
   let touches: object[] = []
   link.onTouch(samples => touches.push(...samples))
@@ -279,7 +279,7 @@ test("a dropped link ends the contacts and the stroke it leaves open", async () 
 })
 
 test("disconnect() ends them too, once", async () => {
-  let tablet = fakeAgent({ exitOnBye: false })
+  let tablet = fakeServer({ exitOnBye: false })
   let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
   let touches: { id: number; touching: boolean; cancelled?: true }[] = []
   link.onTouch(samples => touches.push(...samples))
@@ -291,7 +291,7 @@ test("disconnect() ends them too, once", async () => {
   session.pen([{ x: 1, y: 1 }]) // hovering
   await tick()
   link.disconnect()
-  session.touch([{ id: 4, x: 10, y: 20, touching: false }]) // the agent's own last words go unheard
+  session.touch([{ id: 4, x: 10, y: 20, touching: false }]) // the server's own last words go unheard
   session.exit(0)
   await tick()
   await tick()

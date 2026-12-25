@@ -1,7 +1,7 @@
-// The screen image of the frozen xochitl, read from its memory, so the agent
+// The screen image of the frozen xochitl, read from its memory, so the server
 // can draw it back as its last frame: the thawed xochitl then finds the panel
 // as it left it. (Its display driver only repaints what changes, so without
-// this the screen keeps the agent's last picture until a page turn.)
+// this the screen keeps the server's last picture until a page turn.)
 //
 // The image is not an interface: it is where firmware 3.29 happens to keep
 // it, the anonymous mapping right after xochitl's /dev/fb0 mapping, as a

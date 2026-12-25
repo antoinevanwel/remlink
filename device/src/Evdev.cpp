@@ -18,7 +18,7 @@ int64_t monotonicUs() {
     return int64_t(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
 }
 
-const int64_t kStartUs = monotonicUs();  // "when the agent started"
+const int64_t kStartUs = monotonicUs();  // "when the server started"
 }  // namespace
 
 EvdevDevice::EvdevDevice(const QString &path, QObject *parent) : QObject(parent), m_path(path) {

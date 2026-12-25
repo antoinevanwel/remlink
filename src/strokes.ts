@@ -25,11 +25,11 @@ export type PenUpdate = {
   hover: Hover | null
 }
 
-/** The eraser's width, in pixels: the agent's kEraserWidth (device/src/InkCanvas.h). */
+/** The eraser's width, in pixels: the server's kEraserWidth (device/src/InkCanvas.h). */
 export const ERASER_WIDTH = 24
 
 /**
- * The agent's own ink (kInkMinWidth + kInkPressureWidth * pressure in
+ * The server's own ink (kInkMinWidth + kInkPressureWidth * pressure in
  * device/src/InkCanvas.h), to the whole pixel: 2 to 6.
  */
 export function inkWidth(pressure: number): number {
@@ -37,9 +37,9 @@ export function inkWidth(pressure: number): number {
 }
 
 /**
- * How far from a pen sample the agent's ink can change the screen, in
+ * How far from a pen sample the server's ink can change the screen, in
  * pixels: half its widest stroke, the eraser's, which has round caps. Every
- * pixel the agent paints, black ink or the eraser's white, lies in the
+ * pixel the server paints, black ink or the eraser's white, lies in the
  * bounding box of two consecutive samples grown by this much on each side
  * and rounded outward to whole pixels, so repainting those boxes (or the
  * stroke's whole bounding box, grown the same way) covers it. Rounding
@@ -48,7 +48,7 @@ export function inkWidth(pressure: number): number {
 export const MAX_INK_REACH = ERASER_WIDTH / 2
 
 /**
- * The box around a pen sample that the agent's ink can change. The union of
+ * The box around a pen sample that the server's ink can change. The union of
  * two consecutive samples' boxes covers the segment between them, so a
  * stroke's dirty area is the union over its touching samples; snap it out
  * to whole pixels (clip in remlink/rect) before repainting it.

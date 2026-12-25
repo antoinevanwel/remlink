@@ -72,14 +72,14 @@ Wire::Wire(int inFd, int outFd, QObject *parent) : QObject(parent), m_in(inFd), 
     connect(m_writeN, &QSocketNotifier::activated, this, &Wire::onWritable);
 }
 
-void Wire::sendHello(int width, int height, const QByteArray &fw, const QByteArray &agentVersion) {
+void Wire::sendHello(int width, int height, const QByteArray &fw, const QByteArray &serverVersion) {
     QByteArray p;
     p.append("RMKD", 4);
     putU8(p, proto::kVersion);
     putU16(p, uint16_t(width));
     putU16(p, uint16_t(height));
     putStr(p, fw);
-    putStr(p, agentVersion);
+    putStr(p, serverVersion);
     queue(proto::kHello, p, false);
 }
 

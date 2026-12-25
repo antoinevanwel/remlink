@@ -62,7 +62,7 @@ function deviceBytes(): Uint8Array {
   t16(900 * 16 + 4)
   touch.push(0, 0, 3, 0) // the same contact, lifted
   frame(FRAME.TOUCH, touch)
-  frame(0x7f, [1, 2, 3]) // a type from a newer agent
+  frame(0x7f, [1, 2, 3]) // a type from a newer server
   return new Uint8Array(b)
 }
 
@@ -79,7 +79,7 @@ test("the decoder reads HELLO, PEN, ACK and TOUCH even when split into tiny chun
       { t: 60, id: 3, x: 700, y: 900.25, pressure: 0, size: 0, touching: false },
     ],
   })
-  expect(frames[0]).toEqual({ type: "hello", proto: 1, width: 1404, height: 1872, firmware: "3.29.1.0", agent: "0.1.0" })
+  expect(frames[0]).toEqual({ type: "hello", proto: 1, width: 1404, height: 1872, firmware: "3.29.1.0", server: "0.1.0" })
   expect(frames[1]).toEqual({
     type: "pen",
     samples: [{ t: 42, x: 100, y: 200.5, pressure: 1, tiltX: -300, tiltY: 1200, distance: 7, touching: true, eraser: true, inRange: true, sideButton: false }],
@@ -87,10 +87,10 @@ test("the decoder reads HELLO, PEN, ACK and TOUCH even when split into tiny chun
   expect(frames[2]).toEqual({ type: "ack", seq: 9 })
 })
 
-test("the agent-side encoders write those same bytes", () => {
+test("the server-side encoders write those same bytes", () => {
   let bytes = deviceBytes()
   let frames = [
-    encodeHello({ proto: 1, width: 1404, height: 1872, firmware: "3.29.1.0", agent: "0.1.0" }),
+    encodeHello({ proto: 1, width: 1404, height: 1872, firmware: "3.29.1.0", server: "0.1.0" }),
     encodePen([{ t: 42, x: 100, y: 200.5, pressure: 1, tiltX: -300, tiltY: 1200, distance: 7, touching: true, eraser: true, inRange: true, sideButton: false }]),
     encodeAck(9),
     encodeTouch([
@@ -134,7 +134,7 @@ test("the host-frame decoder reads every PC frame back, however it is chunked", 
   expect(() => new HostFrameDecoder().push(new Uint8Array([4, 0, 0, 0, FRAME.SET_INK, 1, 1, 0]))).toThrow("short SET_INK frame")
 })
 
-test("an IMAGE frame has the layout the agent parses", () => {
+test("an IMAGE frame has the layout the server parses", () => {
   let f = encodeImage(7, { x: 1, y: 2, w: 3, h: 4 }, new Uint8Array([5, 6]), ENCODING.ZLIB)
   let v = new DataView(f.buffer)
   expect(v.getUint32(0, true)).toBe(f.length - 4)

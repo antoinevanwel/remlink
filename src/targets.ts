@@ -3,14 +3,14 @@
 // PalmFilter (remlink/touch) and StrokeBuilder (remlink/strokes) for a page
 // with buttons.
 //
-// What a stroke is is settled at pen-down, as the agent settles whether it
+// What a stroke is is settled at pen-down, as the server settles whether it
 // is ink (Link.setInk): a pen tip on a target is a tap, fired at lift if
 // the pen is still on that target; anything else is ink. The eraser on a
 // target is ignored. Ink samples, including the lift that ends a stroke and
 // hover, pass through unchanged for the StrokeBuilder. A stroke or a contact
 // that ends `cancelled` (the link dropped, or the contact proved to be the
 // palm) did not lift, so it is never a tap. Keeping the targets out of the
-// ink area (setInk(inkAreaWithout(targets, ...))) stops the agent inking them.
+// ink area (setInk(inkAreaWithout(targets, ...))) stops the server inking them.
 
 import type { PenSample, TouchSample } from "./protocol.ts"
 import { clip, grow, inRect, subtract, type Rect } from "./rect.ts"
@@ -25,10 +25,10 @@ export function hitTarget<Id extends string>(targets: Target<Id>[], x: number, y
 /**
  * The ink area of a width x height screen with these targets on it: the
  * screen without them, for Link.setInk. Each target is grown by `margin`
- * and snapped out to whole pixels first. The agent tests a pen-down at its
+ * and snapped out to whole pixels first. The server tests a pen-down at its
  * position rounded to the nearest pixel, PenRouter at the exact one: the
  * default margin of 1 keeps every pen-down that taps a target out of the
- * ink area. (One in the margin is ink to the router that the agent does not
+ * ink area. (One in the margin is ink to the router that the server does not
  * draw, which the page's own painting of its strokes shows.) No targets:
  * the whole screen; targets covering it all: [], no ink.
  */
@@ -46,7 +46,7 @@ export type Routed<Id> = {
   taps: Id[]
   /**
    * Pen-downs on a target that did not tap: lifted elsewhere, or cancelled.
-   * Where the agent inks the target, it has drawn a mark there that the
+   * Where the server inks the target, it has drawn a mark there that the
    * page should paint over.
    */
   cancelled: number

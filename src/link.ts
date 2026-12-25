@@ -1,4 +1,4 @@
-// The link to the tablet: one SSH session running the agent
+// The link to the tablet: one SSH session running the server
 // (device/run.sh), its stdout carrying pen and touch frames and its stdin
 // images (docs/protocol.md). Hosts are tried in order (e.g. USB first, then
 // WiFi); a dropped link is retried until disconnect() is called.
@@ -25,7 +25,7 @@ import {
 } from "./protocol.ts"
 
 /** A running `ssh` child process, as the host runtime spawns it. */
-export interface AgentProcess {
+export interface ServerProcess {
   stdin: WritableStream<Uint8Array>
   stdout: ReadableStream<Uint8Array>
   stderr: ReadableStream<Uint8Array>
@@ -48,7 +48,7 @@ export type SpawnTarget = {
  * Starts a session on the tablet, usually `ssh ...target.sshArgs`. May
  * throw (e.g. ssh is not installed): the message becomes that host's error.
  */
-export type Spawn = (target: SpawnTarget) => AgentProcess
+export type Spawn = (target: SpawnTarget) => ServerProcess
 
 export type LinkStatus =
   | { state: "idle" }
@@ -62,17 +62,17 @@ export type LinkOptions = {
   spawn: Spawn
   /** Where device/deploy.sh puts the launcher. */
   remoteCommand?: string
-  /** The agent's own log lines (its stderr, filtered). Default: console.log. */
+  /** The server's own log lines (its stderr, filtered). Default: console.log. */
   log?: (line: string) => void
   /**
-   * How the app's user installs the agent, added to the error when the
+   * How the app's user installs the server, added to the error when the
    * tablet has none (e.g. "run `myapp tablet-setup`").
    */
   installHint?: string
 }
 
 /**
- * Where the agent draws the pen's ink itself: everywhere (true), nowhere
+ * Where the server draws the pen's ink itself: everywhere (true), nowhere
  * (false), or in these rectangles of the screen (see Link.setInk).
  */
 export type InkArea = boolean | Rect[]
@@ -83,17 +83,17 @@ export type Link = ReturnType<typeof createLink>
 export const USB_HOST = "root@10.11.99.1"
 export const REMOTE_RUN = "/home/root/remlink/run.sh"
 // run.sh may wait for a previous session to restore the stock UI and for
-// that UI to settle before it can start the agent: allow for it.
+// that UI to settle before it can start the server: allow for it.
 const HELLO_TIMEOUT_MS = 60000
 const PING_MS = 2000
 const RETRY_MS = 3000
 const BYE_GRACE_MS = 1500
-// The agent's components that log something worth seeing on the PC side.
-const AGENT_LOG = /remlink-agent|Wire:|Evdev:|PenReader:|TouchReader:|EpaperMode:|run\.sh:/
+// The server's components that log something worth seeing on the PC side.
+const SERVER_LOG = /remlink-server|Wire:|Evdev:|PenReader:|TouchReader:|EpaperMode:|run\.sh:/
 
 /** One SSH session, from its spawn until its process has exited. */
 type Session = {
-  proc: AgentProcess
+  proc: ServerProcess
   writer: WritableStreamDefaultWriter<Uint8Array>
   /** Images sent and not yet ACKed: seq -> resolve (true: drawn). */
   acks: Map<number, (drawn: boolean) => void>
@@ -133,7 +133,7 @@ export function createLink(options: LinkOptions) {
   // winding down beside it: each keeps to its own process and ACKs.
   let session: Session | null = null
   let seq = 0
-  // Kept here, not in the session: a new agent starts with ink everywhere.
+  // Kept here, not in the session: a new server starts with ink everywhere.
   let ink: InkArea = true
   let inkFrame = () => (Array.isArray(ink) ? encodeSetInk(ink.length > 0, ink) : encodeSetInk(ink))
 
@@ -143,7 +143,7 @@ export function createLink(options: LinkOptions) {
   }
 
   /**
-   * Ends what a session leaves on the screen for the listeners: its agent
+   * Ends what a session leaves on the screen for the listeners: its server
    * will send no last samples any more.
    */
   function release(s: Session) {
@@ -160,7 +160,7 @@ export function createLink(options: LinkOptions) {
   /** Runs one SSH session on `host`, to its end. `live` turns false when disconnect() has given the run up. */
   async function attempt(host: string, live: () => boolean): Promise<{ connected: boolean; error?: string }> {
     let sshArgs = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=3", host, remoteCommand]
-    let proc: AgentProcess
+    let proc: ServerProcess
     try {
       proc = options.spawn({ host, command: remoteCommand, sshArgs })
     } catch (e) {
@@ -173,7 +173,7 @@ export function createLink(options: LinkOptions) {
     readLines(proc.stderr, line => {
       line = line.trim()
       if (line) lastLine = line
-      if (AGENT_LOG.test(line)) log(line)
+      if (SERVER_LOG.test(line)) log(line)
     }).catch(() => {})
 
     let gotHello = false
@@ -228,7 +228,7 @@ export function createLink(options: LinkOptions) {
     if (gotHello) return { connected: true }
     let error =
       exit.code === 127 || /No such file|not found/.test(lastLine)
-        ? `remlink agent not installed on the tablet${options.installHint ? `: ${options.installHint}` : ""}`
+        ? `remlink server not installed on the tablet${options.installHint ? `: ${options.installHint}` : ""}`
         : lastLine || `ssh exited with ${exit.code ?? exit.signal}`
     return { connected: false, error: `${host}: ${error}` }
   }
@@ -315,7 +315,7 @@ export function createLink(options: LinkOptions) {
       wanted = true
       loop(++runId)
     },
-    /** Asks the agent to quit (it restores the tablet's own UI), killing ssh if it lingers. */
+    /** Asks the server to quit (it restores the tablet's own UI), killing ssh if it lingers. */
     disconnect() {
       wanted = false
       runId++
@@ -333,14 +333,14 @@ export function createLink(options: LinkOptions) {
       session?.proc.kill()
     },
     /**
-     * Where the agent draws the pen's ink itself, for writing without lag:
-     * everywhere (true, how an agent starts), nowhere (false: the PC alone
+     * Where the server draws the pen's ink itself, for writing without lag:
+     * everywhere (true, how a server starts), nowhere (false: the PC alone
      * paints), or in a list of rectangles. With rectangles, a stroke is
      * drawn if it starts inside one, as far as it stays inside them; one
      * that starts elsewhere, on a button of the page, leaves no mark. The
      * pen is reported everywhere all the same. The link keeps the setting:
-     * call this at any time, and every agent it connects to is told. An
-     * agent before proto 3 takes rectangles for the whole screen.
+     * call this at any time, and every server it connects to is told. A
+     * server before proto 3 takes rectangles for the whole screen.
      */
     setInk(area: InkArea) {
       ink = Array.isArray(area) ? area.map(r => ({ ...r })) : area
@@ -348,7 +348,7 @@ export function createLink(options: LinkOptions) {
     },
     /**
      * Fills the screen with white. Resolves true once the frame is on its
-     * way (the agent does not ACK it), false when there is no link.
+     * way (the server does not ACK it), false when there is no link.
      */
     async clear(waveform: Waveform = WAVEFORM.AUTO): Promise<boolean> {
       if (!session) return false

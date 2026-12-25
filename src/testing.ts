@@ -1,11 +1,11 @@
 // A fake tablet for tests: a Spawn that plays `ssh host run.sh` and the
-// agent behind it, so an app can be tested against createLink with no
+// server behind it, so an app can be tested against createLink with no
 // tablet attached. Each spawn is one session: it greets with HELLO, ACKs the
 // images it gets, records every frame the PC sends (decoded), and takes pen
 // and touch samples to send back. It speaks the protocol through the codecs
 // of remlink/protocol, so it keeps in step with them.
 //
-//   let tablet = fakeAgent()
+//   let tablet = fakeServer()
 //   let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
 //   link.connect()
 //   let session = await tablet.waitForSession()
@@ -13,7 +13,7 @@
 //   await session.waitForFrames(1)   // e.g. the app's answer, an IMAGE
 //   session.exit()                   // the link drops
 
-import type { AgentProcess, Spawn, SpawnTarget } from "./link.ts"
+import type { ServerProcess, Spawn, SpawnTarget } from "./link.ts"
 import {
   HostFrameDecoder,
   PROTOCOL_VERSION,
@@ -36,18 +36,18 @@ export {
   type HostFrame,
 } from "./protocol.ts"
 
-export type FakeAgentOptions = {
-  /** What HELLO says. Default: the current proto, 1404x1872, firmware 3.29.1.0, agent "fake". */
+export type FakeServerOptions = {
+  /** What HELLO says. Default: the current proto, 1404x1872, firmware 3.29.1.0, server "fake". */
   hello?: Partial<Omit<Hello, "type">>
   /** Send HELLO as soon as the session starts (default); false waits for FakeSession.hello(). */
   greet?: boolean
   /** ACK every IMAGE as it arrives (default); false leaves it to FakeSession.ack(). */
   ackImages?: boolean
-  /** Exit on BYE, as the agent does (default); false keeps the session running. */
+  /** Exit on BYE, as the server does (default); false keeps the session running. */
   exitOnBye?: boolean
   /** Whether `host` answers. An unreachable one fails as ssh does: a log line, exit 255. Default: all do. */
   reachable?: (host: string) => boolean
-  /** Whether the agent is installed. Without it run.sh is missing: a log line, exit 127. Default true. */
+  /** Whether the server is installed. Without it run.sh is missing: a log line, exit 127. Default true. */
   installed?: boolean
 }
 
@@ -59,7 +59,7 @@ export type TouchInput = Partial<Omit<TouchSample, "cancelled">>
 export type FakeSession = {
   /** What the link asked to start. */
   target: SpawnTarget
-  proc: AgentProcess
+  proc: ServerProcess
   /** Every frame the PC has sent, in order. */
   received: HostFrame[]
   /** The session has exited (or was never up: unreachable, not installed). */
@@ -73,7 +73,7 @@ export type FakeSession = {
   ack(seq: number): void
   /** Writes raw bytes to the session's stdout. */
   send(bytes: Uint8Array): void
-  /** Writes to the session's stderr, where ssh, run.sh and the agent log. */
+  /** Writes to the session's stderr, where ssh, run.sh and the server log. */
   log(text: string): void
   /** Ends the session; the default 255 is ssh giving up on the connection. */
   exit(code?: number | null): void
@@ -83,11 +83,11 @@ export type FakeSession = {
   waitForFrames(n: number): Promise<HostFrame[]>
 }
 
-export type FakeAgent = ReturnType<typeof fakeAgent>
+export type FakeServer = ReturnType<typeof fakeServer>
 
-const DEFAULT_HELLO: Omit<Hello, "type"> = { proto: PROTOCOL_VERSION, width: 1404, height: 1872, firmware: "3.29.1.0", agent: "fake" }
+const DEFAULT_HELLO: Omit<Hello, "type"> = { proto: PROTOCOL_VERSION, width: 1404, height: 1872, firmware: "3.29.1.0", server: "fake" }
 
-export function fakeAgent(options: FakeAgentOptions = {}) {
+export function fakeServer(options: FakeServerOptions = {}) {
   let sessions: FakeSession[] = []
   let spawned = new Set<() => void>()
 
@@ -123,7 +123,7 @@ export function fakeAgent(options: FakeAgentOptions = {}) {
         stderr: new ReadableStream({ start: c => void (errOut = c) }),
         stdin: new WritableStream({
           write(chunk) {
-            if (ended) throw new Error("fake agent: broken pipe")
+            if (ended) throw new Error("fake server: broken pipe")
             let frames: HostFrame[]
             try {
               frames = decoder.push(chunk)
@@ -209,7 +209,7 @@ export function fakeAgent(options: FakeAgentOptions = {}) {
   /** The newest session still running; throws if there is none. */
   function live(): FakeSession {
     let s = sessions.at(-1)
-    if (!s || s.ended) throw new Error("fake agent: no session running")
+    if (!s || s.ended) throw new Error("fake server: no session running")
     return s
   }
 

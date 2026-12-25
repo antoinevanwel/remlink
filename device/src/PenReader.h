@@ -8,7 +8,7 @@
 #include <QSize>
 
 struct PenSample {
-    uint32_t tMs = 0;        // ms since the agent started (monotonic)
+    uint32_t tMs = 0;        // ms since the server started (monotonic)
     float x = 0, y = 0;      // screen pixels
     uint16_t pressure = 0;   // 0..4095
     int16_t tiltX = 0, tiltY = 0;

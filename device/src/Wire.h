@@ -23,7 +23,7 @@ public:
 
     Wire(int inFd, int outFd, QObject *parent = nullptr);
 
-    void sendHello(int width, int height, const QByteArray &fw, const QByteArray &agentVersion);
+    void sendHello(int width, int height, const QByteArray &fw, const QByteArray &serverVersion);
     void sendPen(const QVector<PenSample> &samples);
     void sendTouch(const QVector<TouchSample> &samples);
     void sendAck(uint32_t seq);
@@ -33,7 +33,7 @@ signals:
     // IMAGE that cannot be decoded is ACKed here and never gets this far.
     void image(uint32_t seq, const QRect &rect, const QByteArray &gray, uint8_t waveform);
     void clear(uint8_t waveform);
-    // Where the agent draws the pen's ink: nowhere (off), or in `area`, an
+    // Where the server draws the pen's ink: nowhere (off), or in `area`, an
     // empty one being the whole screen.
     void setInk(bool on, const QVector<QRect> &area);
     void bye();

@@ -1,7 +1,7 @@
-// Test client for remlink-agent:
+// Test client for remlink-server:
 //   bun device/tools/client.ts [host] [--demo SECONDS] [--env NAME=VALUE ...]
 // host: an SSH destination, else $REMLINK_HOST, else the USB address.
-// Starts the agent over SSH, prints HELLO, one line per pen stroke and one
+// Starts the server over SSH, prints HELLO, one line per pen stroke and one
 // per touch (a finger from down to up).
 // Interactive keys (type + Enter): p = test pattern, r = a rectangle (a
 // partial update, sent raw), c = clear, i = toggle local ink, a = ink only
@@ -74,7 +74,7 @@ function sendPattern() {
   console.log(`> IMAGE #${s} ${w}x${h}: ${raw.length} bytes raw, ${z.length} zlib`)
 }
 
-/** Draws a frame around the bottom fifth of the screen and makes its inside the agent's only ink area. */
+/** Draws a frame around the bottom fifth of the screen and makes its inside the server's only ink area. */
 function sendInkBox() {
   let x = 40, w = screen.width - 80, h = Math.floor(screen.height / 5), y = screen.height - h - 40
   let g = new Uint8Array(w * h).fill(255)
@@ -150,7 +150,7 @@ let helloSeen = Promise.withResolvers<void>()
     for (let f of decoder.push(chunk)) {
       if (f.type === "hello") {
         screen = { width: f.width, height: f.height }
-        console.log(`< HELLO proto ${f.proto}, screen ${f.width}x${f.height}, firmware ${f.firmware}, agent ${f.agent}`)
+        console.log(`< HELLO proto ${f.proto}, screen ${f.width}x${f.height}, firmware ${f.firmware}, server ${f.server}`)
         helloSeen.resolve()
       } else if (f.type === "pen") {
         for (let s of f.samples) onPen(s)
@@ -164,11 +164,11 @@ let helloSeen = Promise.withResolvers<void>()
   }
 })()
 ;(async () => {
-  for await (let chunk of proc.stderr) process.stderr.write(`[agent] ${new TextDecoder().decode(chunk)}`)
+  for await (let chunk of proc.stderr) process.stderr.write(`[server] ${new TextDecoder().decode(chunk)}`)
 })()
 
 proc.exited.then(code => {
-  console.log(`agent session ended (exit ${code})`)
+  console.log(`server session ended (exit ${code})`)
   // Let stdout drain before exiting; an immediate exit can drop buffered lines.
   setTimeout(() => process.exit(0), 100)
 })

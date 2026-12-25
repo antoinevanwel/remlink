@@ -79,7 +79,7 @@ test("the ink area without a button against the top edge is the three rectangles
   expect(inkAreaWithout([{ id: "all", rect: { x: -5, y: -5, w: 2000, h: 2000 } }], 1404, 1872)).toEqual([])
 })
 
-test("no pen-down that taps a target is in the ink area as the agent tests it", () => {
+test("no pen-down that taps a target is in the ink area as the server tests it", () => {
   let seed = 3
   let rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648)
   for (let trial = 0; trial < 200; trial++) {

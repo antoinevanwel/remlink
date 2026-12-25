@@ -1,13 +1,13 @@
 #!/bin/sh
-# Runs remlink-agent in place of the stock UI (xochitl) and always brings
-# xochitl back, however the agent ends: BYE, the SSH link dropping (stdin EOF
-# or the agent's heartbeat timeout), a crash, or a signal. stdin/stdout are
+# Runs remlink-server in place of the stock UI (xochitl) and always brings
+# xochitl back, however the server ends: BYE, the SSH link dropping (stdin EOF
+# or the server's heartbeat timeout), a crash, or a signal. stdin/stdout are
 # the protocol; stderr is the log.
 #
 # xochitl is frozen (cgroup freezer, `systemctl freeze`), not stopped: a
 # stopped xochitl comes back through a cold start ("loading", then the
 # passcode). systemd suspends xochitl's 60 s watchdog while the unit is
-# frozen and restarts it fresh at the thaw. The agent, told the frozen pid
+# frozen and restarts it fresh at the thaw. The server, told the frozen pid
 # in REMLINK_FROZEN_XOCHITL:
 # - grabs the input devices (src/Evdev.h), or the thawed xochitl would
 #   replay the session's strokes and taps into the open document;
@@ -24,17 +24,17 @@
 #   freshly started xochitl is given time to settle before it is frozen.
 # - Two sessions overlapping (a reconnect while the previous session is
 #   still restoring xochitl) would stop xochitl mid-start. Sessions are
-#   serialized with a lock; a new one asks the old agent to quit first.
+#   serialized with a lock; a new one asks the old server to quit first.
 DIR=$(cd "$(dirname "$0")" && pwd)
 LOCK=/tmp/remlink.lock
 SETTLE_S=15
 
 log() { echo "run.sh: $*" >&2; }
 
-# Ask a previous session's agent to quit; its run.sh restores xochitl and
+# Ask a previous session's server to quit; its run.sh restores xochitl and
 # releases the lock, which we then wait for.
-if pid=$(pidof remlink-agent); then
-    log "previous agent $pid still running, asking it to quit"
+if pid=$(pidof remlink-server); then
+    log "previous server $pid still running, asking it to quit"
     kill $pid 2>/dev/null
 fi
 exec 9>"$LOCK"
@@ -49,7 +49,7 @@ restore() {
     if [ "$(systemctl show xochitl -p FreezerState --value)" != running ]; then
         systemctl thaw xochitl || log "thaw failed"
         if [ ! -e "$RESTORED" ]; then
-            # The screen shows the agent's picture, and the thawed xochitl
+            # The screen shows the server's picture, and the thawed xochitl
             # would only repaint what changes: restart it so it redraws.
             log "xochitl's screen was not restored, restarting xochitl"
             systemctl reset-failed xochitl 2>/dev/null
@@ -111,4 +111,4 @@ elif [ "$(systemctl is-active xochitl)" = active ]; then
 fi
 QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS="rotate=180:invertx" \
 QT_QUICK_BACKEND=epaper \
-    "$DIR/remlink-agent" -platform epaper "$@"
+    "$DIR/remlink-server" -platform epaper "$@"

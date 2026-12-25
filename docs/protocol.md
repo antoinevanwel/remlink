@@ -1,7 +1,7 @@
 # remlink wire protocol (v3)
 
-The protocol between a program on the PC and `remlink-agent` (the reMarkable). It runs over the stdin and stdout of one SSH session:
-`ssh root@10.11.99.1 /home/root/remlink/run.sh`. The agent's stdout carries only frames, and its logs go to stderr.
+The protocol between a program on the PC and `remlink-server` (the reMarkable). It runs over the stdin and stdout of one SSH session:
+`ssh root@10.11.99.1 /home/root/remlink/run.sh`. The server's stdout carries only frames, and its logs go to stderr.
 
 All integers are little-endian. Every frame is:
 
@@ -13,8 +13,8 @@ u8  type
 
 Unknown frame types are skipped, using `len`. The versions work with each other:
 
-- Version 2 added TOUCH. An older program skips the frames; an older agent sends none.
-- Version 3 added the rectangles of SET_INK. An older agent ignores them and draws ink on the whole screen.
+- Version 2 added TOUCH. An older program skips the frames; an older server sends none.
+- Version 3 added the rectangles of SET_INK. An older server ignores them and draws ink on the whole screen.
 
 ## Device -> PC
 
@@ -26,14 +26,14 @@ Unknown frame types are skipped, using `len`. The versions work with each other:
 | width | u16 | screen width in pixels (1404) |
 | height | u16 | screen height in pixels (1872) |
 | fw | u8 len + bytes | firmware version, e.g. `3.29.1.0` |
-| agent | u8 len + bytes | agent version, e.g. `0.1.0` |
+| server | u8 len + bytes | server version, e.g. `0.1.0` |
 
 ### 0x02 PEN, a batch of samples
 `u16 count`, then `count` samples of 16 bytes each:
 
 | field | type | notes |
 |---|---|---|
-| t | u32 | ms since the agent started (monotonic) |
+| t | u32 | ms since the server started (monotonic) |
 | x | u16 | screen x in 1/16 pixel (0 .. 1404*16) |
 | y | u16 | screen y in 1/16 pixel (0 .. 1872*16) |
 | pressure | u16 | 0 .. 4095 |
@@ -52,7 +52,7 @@ A stroke is a run of samples with `touching` set. A sample with `in range` clear
 
 | field | type | notes |
 |---|---|---|
-| t | u32 | ms since the agent started, the clock of PEN |
+| t | u32 | ms since the server started, the clock of PEN |
 | x | u16 | screen x in 1/16 pixel (0 .. 1404*16) |
 | y | u16 | screen y in 1/16 pixel (0 .. 1872*16) |
 | pressure | u8 | 0 .. 255 |
@@ -72,27 +72,27 @@ PEN and TOUCH frames are dropped, not queued, while the PC is not reading (4 MiB
 | seq | u32 | echoed back in ACK |
 | x, y, w, h | u16 x4 | target rect in screen pixels, clipped to the screen |
 | encoding | u8 | 0 = raw, 1 = zlib (RFC 1950, as produced by `CompressionStream("deflate")`) |
-| waveform | u8 | how the rect is refreshed: 0 = auto (grays); 1 = animation, 2 = mono, 3 = pen, fast black/white screen modes the rect stays in while images keep coming, back to grays about 1 s after the last one. A hint: an agent started with `REMLINK_PEN_STRATEGY=off` refreshes every image in grays |
+| waveform | u8 | how the rect is refreshed: 0 = auto (grays); 1 = animation, 2 = mono, 3 = pen, fast black/white screen modes the rect stays in while images keep coming, back to grays about 1 s after the last one. A hint: a server started with `REMLINK_PEN_STRATEGY=off` refreshes every image in grays |
 | data | rest | `w*h` bytes of 8-bit gray, row-major (0 = black, 255 = white), encoded as given; `w*h` is at most 16 MiB |
 
 ### 0x82 CLEAR
 `u8 waveform`, as in `IMAGE`. Fills the screen with white.
 
 ### 0x83 SET_INK
-Where the agent draws pen strokes itself, for low latency. It reports the pen everywhere, whatever this says.
+Where the server draws pen strokes itself, for low latency. It reports the pen everywhere, whatever this says.
 
 | field | type | notes |
 |---|---|---|
-| on | u8 | 0 = the agent draws no ink, and the PC is the only one that paints; 1 = it draws ink (the default) |
+| on | u8 | 0 = the server draws no ink, and the PC is the only one that paints; 1 = it draws ink (the default) |
 | count | u16 | optional, since version 3: the number of rectangles that follow |
 | x, y, w, h | u16 x4, `count` times | screen pixels, clipped to the screen |
 
-With `on` set and no rectangles (the fields absent, or `count` 0), ink is drawn on the whole screen. With rectangles, the ink area is their union: a stroke is drawn if the pen comes down inside the area, and only as far as it stays inside it; a stroke that starts outside it leaves no mark, also where it crosses the area. The agent switches to its fast pen refresh only where it draws.
+With `on` set and no rectangles (the fields absent, or `count` 0), ink is drawn on the whole screen. With rectangles, the ink area is their union: a stroke is drawn if the pen comes down inside the area, and only as far as it stays inside it; a stroke that starts outside it leaves no mark, also where it crosses the area. The server switches to its fast pen refresh only where it draws.
 
 ### 0x84 BYE
-The agent exits, and `run.sh` brings the stock UI back.
+The server exits, and `run.sh` brings the stock UI back.
 
 ### 0x85 PING
-No payload. The PC sends one every 2 s. After the first PING, the agent exits once 10 s pass without one. A link that dies silently (WiFi lost, PC asleep) never gives the agent EOF on stdin, so this is how it notices.
+No payload. The PC sends one every 2 s. After the first PING, the server exits once 10 s pass without one. A link that dies silently (WiFi lost, PC asleep) never gives the server EOF on stdin, so this is how it notices.
 
-When stdin reaches EOF (the PC side quit or the link dropped), the agent exits the same way.
+When stdin reaches EOF (the PC side quit or the link dropped), the server exits the same way.

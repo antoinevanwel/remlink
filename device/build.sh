@@ -1,5 +1,5 @@
 #!/bin/sh
-# Cross-compiles remlink-agent with the reMarkable SDK.
+# Cross-compiles remlink-server with the reMarkable SDK.
 # Uses the SDK in device/sdk/ (install it with `bun run device:sdk`), or the
 # folder REMARKABLE_SDK names.
 set -e

@@ -1,10 +1,10 @@
 // The remlink wire protocol (docs/protocol.md is the spec; keep
 // device/src/protocol.h in step): the PC's encoders and FrameDecoder, and
-// for tests and fakes the agent's side, its encoders and HostFrameDecoder.
+// for tests and fakes the server's side, its encoders and HostFrameDecoder.
 // Uses Uint8Array, DataView, TextEncoder and TextDecoder.
 
 /**
- * What HELLO's `proto` says of an agent built from these sources: 2 added
+ * What HELLO's `proto` says of a server built from these sources: 2 added
  * TOUCH, 3 the rectangles of SET_INK.
  */
 export const PROTOCOL_VERSION = 3
@@ -52,7 +52,7 @@ export type Hello = {
   width: number
   height: number
   firmware: string
-  agent: string
+  server: string
 }
 
 /** One pen report. x/y in screen pixels (fractional), pressure 0..1. */
@@ -71,7 +71,7 @@ export type PenSample = {
   /**
    * Set on the sample the link adds when it drops with the pen on or over
    * the screen: the stroke ended, but the pen did not lift (so it is not a
-   * tap). Never set by the agent.
+   * tap). Never set by the server.
    */
   cancelled?: true
 }
@@ -82,7 +82,7 @@ export type PenSample = {
  * by one with `touching` cleared.
  */
 export type TouchSample = {
-  /** ms since the agent started: the clock of PenSample.t. */
+  /** ms since the server started: the clock of PenSample.t. */
   t: number
   /** Tells contacts that are down together apart; free for a new contact once its own has lifted. */
   id: number
@@ -97,7 +97,7 @@ export type TouchSample = {
   /**
    * Set on a last sample that is not a lift: the contact ended some other
    * way (the link dropped; out of a PalmFilter, it proved to be the hand),
-   * so it is not a tap. Never set by the agent.
+   * so it is not a tap. Never set by the server.
    */
   cancelled?: true
 }
@@ -109,7 +109,7 @@ export type DeviceFrame =
   | { type: "ack"; seq: number }
   | { type: "unknown"; code: number }
 
-/** A frame from the PC to the agent, as HostFrameDecoder reads it. */
+/** A frame from the PC to the server, as HostFrameDecoder reads it. */
 export type HostFrame =
   | { type: "image"; seq: number; rect: Rect; encoding: Encoding; waveform: Waveform; data: Uint8Array }
   | { type: "clear"; waveform: Waveform }
@@ -162,7 +162,7 @@ class FrameReader<F> {
   }
 }
 
-/** Accumulates stdout chunks from the agent and yields complete frames. */
+/** Accumulates stdout chunks from the server and yields complete frames. */
 export class FrameDecoder extends FrameReader<DeviceFrame> {
   constructor() {
     super(parseDeviceFrame)
@@ -170,8 +170,8 @@ export class FrameDecoder extends FrameReader<DeviceFrame> {
 }
 
 /**
- * Accumulates what the PC writes to the agent's stdin and yields complete
- * frames: the agent's side of the protocol, for tests and fakes.
+ * Accumulates what the PC writes to the server's stdin and yields complete
+ * frames: the server's side of the protocol, for tests and fakes.
  */
 export class HostFrameDecoder extends FrameReader<HostFrame> {
   constructor() {
@@ -201,8 +201,8 @@ function parseDeviceFrame(type: number, p: Uint8Array): DeviceFrame {
         return s
       }
       let firmware = string()
-      let agent = string()
-      return { type: "hello", proto: p[4], width: v.getUint16(5, true), height: v.getUint16(7, true), firmware, agent }
+      let server = string()
+      return { type: "hello", proto: p[4], width: v.getUint16(5, true), height: v.getUint16(7, true), firmware, server }
     }
     case FRAME.PEN: {
       let count = sampleCount("PEN", p, v, PEN_SAMPLE_BYTES)
@@ -271,7 +271,7 @@ function parseHostFrame(type: number, p: Uint8Array): HostFrame {
         data: p.slice(14),
       }
     case FRAME.CLEAR:
-      // An empty CLEAR is the default refresh, as the agent reads it.
+      // An empty CLEAR is the default refresh, as the server reads it.
       return { type: "clear", waveform: (p[0] ?? WAVEFORM.AUTO) as Waveform }
     case FRAME.SET_INK: {
       if (p.length < 1) throw short("SET_INK", p)
@@ -327,9 +327,9 @@ export function encodeClear(waveform: Waveform = WAVEFORM.AUTO): Uint8Array {
 }
 
 /**
- * Where the agent draws the pen's ink itself: nowhere (`on` false), the
+ * Where the server draws the pen's ink itself: nowhere (`on` false), the
  * whole screen, or with `area` only strokes that start in one of its
- * rectangles, as far as they stay in them. An agent before proto 3 ignores
+ * rectangles, as far as they stay in them. A server before proto 3 ignores
  * the rectangles.
  */
 export function encodeSetInk(on: boolean, area: Rect[] = []): Uint8Array {
@@ -400,23 +400,23 @@ export function rotateGrayCounterClockwise(gray: Uint8Array, width: number, heig
   return out
 }
 
-// The agent's side: the frames device/src/Wire.cpp writes, for tests and
+// The server's side: the frames device/src/Wire.cpp writes, for tests and
 // fakes (FrameDecoder reads them back).
 
-/** A HELLO frame, the agent's greeting. */
+/** A HELLO frame, the server's greeting. */
 export function encodeHello(hello: Omit<Hello, "type">): Uint8Array {
   let firmware = textEncoder.encode(hello.firmware)
-  let agent = textEncoder.encode(hello.agent)
-  if (firmware.length > 255 || agent.length > 255) throw new Error("remlink: HELLO strings are at most 255 bytes")
-  let { bytes, view, payload: o } = frame(FRAME.HELLO, 9 + 1 + firmware.length + 1 + agent.length)
+  let server = textEncoder.encode(hello.server)
+  if (firmware.length > 255 || server.length > 255) throw new Error("remlink: HELLO strings are at most 255 bytes")
+  let { bytes, view, payload: o } = frame(FRAME.HELLO, 9 + 1 + firmware.length + 1 + server.length)
   bytes.set(textEncoder.encode("RMKD"), o)
   bytes[o + 4] = hello.proto
   view.setUint16(o + 5, hello.width, true)
   view.setUint16(o + 7, hello.height, true)
   bytes[o + 9] = firmware.length
   bytes.set(firmware, o + 10)
-  bytes[o + 10 + firmware.length] = agent.length
-  bytes.set(agent, o + 11 + firmware.length)
+  bytes[o + 10 + firmware.length] = server.length
+  bytes.set(server, o + 11 + firmware.length)
   return bytes
 }
 

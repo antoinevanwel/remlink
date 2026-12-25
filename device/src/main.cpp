@@ -1,4 +1,4 @@
-// remlink-agent: runs on the reMarkable 2 while xochitl is frozen (see run.sh).
+// remlink-server: runs on the reMarkable 2 while xochitl is frozen (see run.sh).
 // Pen and touch samples go out on stdout, images come in on stdin
 // (docs/protocol.md).
 #include "Batch.h"
@@ -27,8 +27,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#ifndef AGENT_VERSION
-#define AGENT_VERSION "dev"
+#ifndef SERVER_VERSION
+#define SERVER_VERSION "dev"
 #endif
 
 namespace {
@@ -43,13 +43,13 @@ QByteArray firmwareVersion() {
 
 // The epaper scene graph takes single-instance locks in /tmp, which the
 // frozen xochitl still holds. A private /tmp (own mount namespace, fresh
-// tmpfs) gives the agent its own. Only ever while xochitl is frozen: the
+// tmpfs) gives the server its own. Only ever while xochitl is frozen: the
 // locks are what keeps two processes from driving the panel at once.
 // Must run before any thread exists (unshare fails in a threaded process).
 bool usePrivateTmp() {
     if (unshare(CLONE_NEWNS) != 0 || mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) != 0 ||
         mount("tmpfs", "/tmp", "tmpfs", 0, nullptr) != 0) {
-        qWarning() << "remlink-agent: no private /tmp:" << strerror(errno);
+        qWarning() << "remlink-server: no private /tmp:" << strerror(errno);
         return false;
     }
     return true;
@@ -61,10 +61,10 @@ QImage frozenScreen(qint64 xochitlPid, QSize size) {
     QString why;
     QImage image = captureXochitlScreen(xochitlPid, size, &why);
     if (image.isNull())
-        qWarning() << "remlink-agent: cannot restore xochitl's screen at the end (" << why
+        qWarning() << "remlink-server: cannot restore xochitl's screen at the end (" << why
                    << "); run.sh will restart it instead";
     else
-        qInfo() << "remlink-agent: captured xochitl's screen";
+        qInfo() << "remlink-server: captured xochitl's screen";
     return image;
 }
 
@@ -75,11 +75,11 @@ void onQuitSignal(int) {
 }
 
 // Calls `quit` on the GUI thread when SIGTERM, SIGHUP or SIGINT arrives
-// (run.sh asks a previous agent to quit with SIGTERM; a dropped SSH session
+// (run.sh asks a previous server to quit with SIGTERM; a dropped SSH session
 // sends SIGHUP), so a signal ends the session the way BYE does.
 bool watchQuitSignals(QObject *owner, std::function<void()> quit) {
     if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, quitPipe) != 0) {
-        qWarning() << "remlink-agent: socketpair:" << strerror(errno);
+        qWarning() << "remlink-server: socketpair:" << strerror(errno);
         return false;
     }
     auto *notifier = new QSocketNotifier(quitPipe[0], QSocketNotifier::Read, owner);
@@ -108,7 +108,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     const QSize screen = QGuiApplication::primaryScreen()->size();
-    qInfo() << "remlink-agent" << AGENT_VERSION << "screen" << screen.width() << "x" << screen.height();
+    qInfo() << "remlink-server" << SERVER_VERSION << "screen" << screen.width() << "x" << screen.height();
 
     const QImage xochitlScreen = frozenXochitl > 0 ? frozenScreen(frozenXochitl, screen) : QImage();
 
@@ -122,7 +122,7 @@ int main(int argc, char *argv[]) {
     window.show();
     int frameCount = 0;
     QObject::connect(&window, &QQuickWindow::frameSwapped, &window, [&frameCount] {
-        if (++frameCount <= 3 || frameCount % 100 == 0) qInfo() << "remlink-agent: frame" << frameCount;
+        if (++frameCount <= 3 || frameCount % 100 == 0) qInfo() << "remlink-server: frame" << frameCount;
     }, Qt::DirectConnection);
     auto *frames = new FrameWatch(&window, &app);  // the app's, so it outlives the window
 
@@ -133,8 +133,8 @@ int main(int argc, char *argv[]) {
     if (!pen.isOpen()) return 2;
     TouchReader touch(qEnvironmentVariable("REMLINK_TOUCH_DEVICE", "/dev/input/event2"), screen,
                       qEnvironmentVariable("REMLINK_TOUCH_MAP", "u,1-v"));
-    if (!touch.isOpen()) qWarning() << "remlink-agent: no touchscreen, going on without touch";
-    // Devices the agent has no use for (the power key), taken all the same
+    if (!touch.isOpen()) qWarning() << "remlink-server: no touchscreen, going on without touch";
+    // Devices the server has no use for (the power key), taken all the same
     // so the thawed xochitl does not replay them.
     for (const QString &device : qEnvironmentVariable("REMLINK_GRAB_DEVICES", "/dev/input/event0").split(',', Qt::SkipEmptyParts))
         new EvdevDevice(device.trimmed(), &app);
@@ -160,7 +160,7 @@ int main(int argc, char *argv[]) {
         // then sends at the pace the panel takes images instead of queueing
         // frames it never shows.
         frames->whenShown(1000, [&wire, seq](bool shown) {
-            if (!shown) qWarning() << "remlink-agent: no frame for image" << seq << "in 1 s, ACKing anyway";
+            if (!shown) qWarning() << "remlink-server: no frame for image" << seq << "in 1 s, ACKing anyway";
             wire.sendAck(seq);
         });
     });
@@ -169,8 +169,8 @@ int main(int argc, char *argv[]) {
         canvas.clearAll();
     });
     QObject::connect(&wire, &Wire::setInk, [&](bool on, const QVector<QRect> &area) {
-        if (on && !area.isEmpty()) qInfo() << "remlink-agent: ink in" << area;
-        else qInfo() << "remlink-agent: ink" << (on ? "everywhere" : "off");
+        if (on && !area.isEmpty()) qInfo() << "remlink-server: ink in" << area;
+        else qInfo() << "remlink-server: ink" << (on ? "everywhere" : "off");
         canvas.setInk(on, area);
     });
 
@@ -185,7 +185,7 @@ int main(int argc, char *argv[]) {
     auto finish = [&](const char *reason) {
         if (finishing) return;
         finishing = true;
-        qInfo() << "remlink-agent: ending session:" << reason;
+        qInfo() << "remlink-server: ending session:" << reason;
         heartbeat.stop();
         pen.disconnect();
         touch.disconnect();
@@ -199,10 +199,10 @@ int main(int argc, char *argv[]) {
             if (shown) {
                 QFile marker(qEnvironmentVariable("REMLINK_RESTORED_MARKER"));
                 if (!marker.fileName().isEmpty() && !marker.open(QIODevice::WriteOnly))
-                    qWarning() << "remlink-agent: cannot write" << marker.fileName();
-                qInfo() << "remlink-agent: xochitl's screen restored";
+                    qWarning() << "remlink-server: cannot write" << marker.fileName();
+                qInfo() << "remlink-server: xochitl's screen restored";
             } else {
-                qWarning() << "remlink-agent: restoring xochitl's screen timed out";
+                qWarning() << "remlink-server: restoring xochitl's screen timed out";
             }
             app.quit();
         });
@@ -220,8 +220,8 @@ int main(int argc, char *argv[]) {
 
     if (!watchQuitSignals(&app, [&] { finish("signal"); })) return 2;
 
-    wire.sendHello(screen.width(), screen.height(), firmwareVersion(), AGENT_VERSION);
+    wire.sendHello(screen.width(), screen.height(), firmwareVersion(), SERVER_VERSION);
     int rc = app.exec();
-    qInfo() << "remlink-agent: exiting";
+    qInfo() << "remlink-server: exiting";
     return rc;
 }
