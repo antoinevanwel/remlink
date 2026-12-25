@@ -112,9 +112,9 @@ function anchors(md: string): Set<string> {
   return ids
 }
 
-test("the links in the README and the API reference lead somewhere", async () => {
+test("the links in the README and docs/ lead somewhere", async () => {
   let broken: string[] = []
-  let pages = ["README.md", ...Array.from(new Bun.Glob("docs/api/*.md").scanSync(ROOT))]
+  let pages = ["README.md", "docs/protocol.md", ...Array.from(new Bun.Glob("docs/api/*.md").scanSync(ROOT))]
   for (let page of pages) {
     let md = await Bun.file(join(ROOT, page)).text()
     for (let [, link] of md.replace(/^( *)```[\s\S]*?^\1```$/gm, "").matchAll(/\]\(([^)\s]+)\)/g)) {
