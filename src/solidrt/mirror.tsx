@@ -14,7 +14,8 @@
 // The orientation and the region are the mirror's layout. A rect asked for
 // is a rect of the layout in force; when the layout changes, what was asked
 // for under the old one is dropped, a push of it in flight too, and the app
-// pushes "all" for the new one.
+// pushes "all" for the new one. At a HELLO, a fresh server's blank screen,
+// the mirror pushes "all" itself.
 //
 // Call createTabletMirror() in a component body (it creates signals and GPU
 // resources owned there, and stops with it), mount its <Capture> once,
@@ -48,8 +49,12 @@ float grayAt(ivec2 p) {
 `
 
 export type TabletMirrorOptions = {
-  /** Where the pushes go: a TabletLink, or any Link. */
-  link: Pick<Link, "isConnected" | "sendImage">
+  /**
+   * Where the pushes go: a TabletLink, or any Link. Without `hellos` (a
+   * plain Link) the mirror does not see a HELLO, and the app pushes "all"
+   * there.
+   */
+  link: Pick<Link, "isConnected" | "sendImage"> & { hellos?: () => number }
   /** The tablet's screen in its own pixels, HELLO's width x height. */
   width: number
   height: number
@@ -74,6 +79,12 @@ export type TabletMirrorOptions = {
    * pure black on white.
    */
   waveform?: Waveform
+  /**
+   * Push "all" at every HELLO of a `link` with `hellos` (default true), and
+   * at the mount when the link is already up. false leaves it to the app,
+   * e.g. one that has something else to draw first.
+   */
+  pushOnHello?: boolean
 }
 
 export type TabletMirror = ReturnType<typeof createTabletMirror>
@@ -145,9 +156,8 @@ export function createTabletMirror(options: TabletMirrorOptions) {
    * Sends `area` of the capture to the tablet, once it is drawn: a rect in
    * the viewer's pixels, clipped to the region, "all" for the whole region,
    * null for nothing. A push the link drops keeps its area for the next
-   * one. Nothing is sent while the link is down; a fresh server starts on a
-   * blank screen, so push "all" at every HELLO (TabletLink.hellos). A rect
-   * is of the layout in force: after a turn or a move of the region, push
+   * one. Nothing is sent while the link is down; the fresh server after it
+   * gets "all" (pushOnHello). A rect is of the layout in force: after a turn or a move of the region, push
    * "all", and what was asked for before it is dropped.
    */
   function requestPush(area: Rect | "all" | null) {
@@ -172,6 +182,17 @@ export function createTabletMirror(options: TabletMirrorOptions) {
   createEffect(packTarget, target => {
     if (target && (all || dirty) && !pushing) drainPushes()
   })
+
+  // A fresh server starts on a blank screen. The effect runs with the
+  // "connected" status in, which the push checks.
+  if (options.pushOnHello !== false) {
+    createEffect(
+      () => link.hellos?.() ?? 0,
+      n => {
+        if (n > 0) requestPush("all")
+      },
+    )
+  }
 
   /** Whether the layout has changed since `since`, with what the app wrote so far landed. */
   function stale(since: number) {
@@ -220,7 +241,9 @@ export function createTabletMirror(options: TabletMirrorOptions) {
           inFlight = null
           continue
         }
-        if (!(await link.sendImage(rect, zlib, ENCODING.ZLIB, waveform))) break
+        // Not drawn: over, unless all was asked for meanwhile, as at the
+        // HELLO of a server that came up before the old one had gone.
+        if (!(await link.sendImage(rect, zlib, ENCODING.ZLIB, waveform)) && !all) break
         inFlight = null
       }
     } catch (e) {

@@ -1,5 +1,5 @@
 import { test, expect, type TestApp } from "@solidrt/test"
-import { createEffect, createSignal, Show } from "solid-js"
+import { createSignal, Show } from "solid-js"
 import { rectToTablet, viewerSize, type Orientation } from "../src/orientation.ts"
 import { WAVEFORM, type Rect, type Waveform } from "../src/protocol.ts"
 import { union } from "../src/rect.ts"
@@ -14,7 +14,6 @@ type Setup = {
   orientation?: Orientation
   region?: Rect
   waveform?: Waveform
-  /** Push the whole screen at every HELLO, as an app does (default true). */
   pushOnHello?: boolean
   fake?: FakeServerOptions
 }
@@ -32,15 +31,7 @@ async function setup(app: TestApp, box: Rect, options: Setup = {}) {
   let link!: TabletLink
   let mirror!: TabletMirror
   function Page() {
-    mirror = createTabletMirror({ link, width: W, height: H, orientation, region: options.region, waveform: options.waveform })
-    if (options.pushOnHello !== false) {
-      createEffect(
-        () => link.hellos(),
-        n => {
-          if (n > 0) mirror.requestPush("all")
-        },
-      )
-    }
+    mirror = createTabletMirror({ link, width: W, height: H, orientation, region: options.region, waveform: options.waveform, pushOnHello: options.pushOnHello })
     return (
       <mirror.Capture>
         <d-rect color="#fff" />
@@ -291,4 +282,51 @@ test("idle resolves once what was asked for is drawn, at once when nothing is", 
   expect(done).toBe(false) // sent, not yet drawn
   session.ack(images(session)[0].seq)
   await app.until(() => done)
+})
+
+test("every fresh server gets the whole page, with nothing asked for", async app => {
+  let { fake, link, connect } = await setup(app, { x: 0, y: 0, w: 10, h: 10 })
+  let first = await connect()
+  await app.until(() => images(first).length === 1)
+  fake.drop()
+  await app.until(() => !link.isConnected())
+  await app.advance(3000)
+  await app.until(() => link.isConnected())
+  let second = fake.sessions.at(-1)!
+  await app.until(() => images(second).length === 1)
+  await app.settle()
+  expect(images(second).map(i => i.rect)).toEqual([{ x: 0, y: 0, w: W, h: H }])
+})
+
+test("mounted on a link that is up, the mirror pushes its page", async app => {
+  let { setShown, connect } = await setup(app, { x: 0, y: 0, w: 10, h: 10 })
+  let session = await connect()
+  await app.until(() => images(session).length === 1)
+  setShown(false)
+  await app.settle()
+  setShown(true)
+  await app.until(() => images(session).length === 2)
+  expect(images(session)[1].rect).toEqual({ x: 0, y: 0, w: W, h: H })
+})
+
+test("with pushOnHello off, a HELLO sends nothing", async app => {
+  let { connect } = await setup(app, { x: 0, y: 0, w: 10, h: 10 }, { pushOnHello: false })
+  let session = await connect()
+  await app.settle()
+  expect(images(session)).toEqual([])
+})
+
+test("a server that comes up while the old one still holds a push gets the page once that push fails", async app => {
+  let { fake, link, connect } = await setup(app, { x: 0, y: 0, w: 10, h: 10 }, { fake: { ackImages: false, exitOnBye: false } })
+  let first = await connect()
+  await app.until(() => images(first).length === 1) // never ACKed
+  link.disconnect()
+  link.connect()
+  await app.until(() => link.hellos() === 2)
+  let second = fake.sessions.at(-1)!
+  expect(first.ended).toBe(false)
+  await app.advance(2000) // the old session is killed: its push resolves false
+  expect(first.ended).toBe(true)
+  await app.until(() => images(second).length === 1)
+  expect(images(second)[0].rect).toEqual({ x: 0, y: 0, w: W, h: H })
 })

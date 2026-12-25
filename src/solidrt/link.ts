@@ -27,8 +27,9 @@ export type TabletLink = ReturnType<typeof createTabletLink>
 /**
  * remlink's Link (remlink/link), but with `status` a signal, `isConnected`
  * reading it, and `hellos`, the number of HELLOs so far. A HELLO is a
- * fresh server, which starts on a blank screen: an effect on `hellos()`
- * is where the app sends its picture again. It runs after the flush that
+ * fresh server, which starts on a blank screen: a mirror (mirror.tsx)
+ * pushes its page again there, and an effect on `hellos()` is where the app
+ * sends what else it draws. An effect on it runs after the flush that
  * brought the "connected" status with it, so `isConnected()` holds there.
  * `hosts` is an accessor, read at every (re)connect; a fixed list is
  * `() => list`.
