@@ -156,22 +156,34 @@ link.onPen(samples => {
 `{ id, rect }` targets. A pen-down on a target is a tap, fired at lift if
 the pen is still on it; a stroke that starts anywhere else is ink, also
 where it crosses a target, which matches how the server settles ink at
-pen-down. A finger presses the target it lands on, at once. Neither takes a
-`cancelled` end for a tap or a press. `inkAreaWithout` gives the screen
-without the targets as rectangles for `setInk`, so the server leaves no ink
-on them; call it again whenever the targets change. It keeps a margin of a
-pixel around each target (the `margin` argument), so that no pen-down that
-taps a target is inked, the server rounding the pen's position where the
-router does not.
+pen-down. A finger taps the same way, at lift: the target it went down on,
+if that target is under the point where the finger left the glass (the
+lift sample's own position). Neither takes a `cancelled` end for a tap.
+Taps wait for the lift because the hand that holds the pen can land before
+the pen comes in range: `PalmFilter` ends that contact `cancelled` only
+once the pen does, and a press on the down would have fired by then.
+`inkAreaWithout` gives the screen without the targets as rectangles for
+`setInk`, so the server leaves no ink on them; call it again whenever the
+targets change. It keeps a margin of a pixel around each target (the
+`margin` argument), so that no pen-down that taps a target is inked, the
+server rounding the pen's position where the router does not.
+
+Neither router has a slop: a finger, less precise than the pen, gets one
+by growing the targets' rects (`grow` from `remlink/rect`). On a page with
+ink, grow them for `TouchRouter` only. `PenRouter` and `inkAreaWithout`
+take the targets as they are: the grown list in `inkAreaWithout` would take
+the slop out of the ink area too, and in `PenRouter` alone it would make a
+pen-down in the slop a tap to the router and ink to the server.
 
 ```ts
 import { PenRouter, TouchRouter, inkAreaWithout } from "remlink/targets"
+import { grow } from "remlink/rect"
 import { StrokeBuilder } from "remlink/strokes"
 
 let targets = () => [{ id: "clear", rect: { x: 1200, y: 40, w: 160, h: 80 } }]
 link.setInk(inkAreaWithout(targets(), 1404, 1872))
 let pen = new PenRouter(targets)
-let touch = new TouchRouter(targets)
+let touch = new TouchRouter(() => targets().map(t => ({ ...t, rect: grow(t.rect, 24) }))) // 24 px of slop
 let strokes = new StrokeBuilder()
 link.onPen(samples => {
   let { ink, taps } = pen.push(samples)

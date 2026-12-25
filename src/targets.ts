@@ -1,5 +1,5 @@
 // The tablet's input routed to a page's targets (its buttons): pen samples
-// split into ink and taps, finger touches into presses. The step between
+// split into ink and taps, finger touches into taps. The step between
 // PalmFilter (remlink/touch) and StrokeBuilder (remlink/strokes) for a page
 // with buttons.
 //
@@ -7,10 +7,11 @@
 // is ink (Link.setInk): a pen tip on a target is a tap, fired at lift if
 // the pen is still on that target; anything else is ink. The eraser on a
 // target is ignored. Ink samples, including the lift that ends a stroke and
-// hover, pass through unchanged for the StrokeBuilder. A stroke or a contact
-// that ends `cancelled` (the link dropped, or the contact proved to be the
-// palm) did not lift, so it is never a tap. Keeping the targets out of the
-// ink area (setInk(inkAreaWithout(targets, ...))) stops the server inking them.
+// hover, pass through unchanged for the StrokeBuilder. A finger taps the
+// same way, at lift, and never inks. A stroke or a contact that ends
+// `cancelled` (the link dropped, or the contact proved to be the palm) did
+// not lift, so it is never a tap. Keeping the targets out of the ink area
+// (setInk(inkAreaWithout(targets, ...))) stops the server inking them.
 
 import type { PenSample, TouchSample } from "./protocol.ts"
 import { clip, grow, inRect, subtract, type Rect } from "./rect.ts"
@@ -95,13 +96,18 @@ export class PenRouter<Id extends string> {
 }
 
 /**
- * Finger presses on the targets: a contact presses the target it lands on,
- * at once, on the down; touch never inks. Feed it the fingers only: what
- * PalmFilter returns from both pen and touch batches.
+ * Finger taps on the targets: a contact taps the target it went down on
+ * when it lifts, if that target is still under the lift sample (where the
+ * finger left the glass); touch never inks. On lift, not on the down: the
+ * hand that holds the pen can land before the pen comes in range, and
+ * PalmFilter only ends it, `cancelled`, once the pen does; by then a press
+ * on the down would have fired. A `cancelled` end is never a tap. Feed it
+ * the fingers only: what PalmFilter returns from both pen and touch
+ * batches. `targets` is read at every down and lift, so it may change.
  */
 export class TouchRouter<Id extends string> {
-  /** The contacts down, by id: each presses at most once. */
-  private contacts = new Set<number>()
+  /** The contacts down, by id: the target each went down on, or null. */
+  private contacts = new Map<number, Id | null>()
 
   private targets: () => Target<Id>[]
 
@@ -109,19 +115,19 @@ export class TouchRouter<Id extends string> {
     this.targets = targets
   }
 
+  /** Touch samples in, the targets tapped out, in order. */
   push(samples: TouchSample[]): Id[] {
-    let presses: Id[] = []
+    let taps: Id[] = []
     for (let s of samples) {
-      if (!s.touching) {
-        this.contacts.delete(s.id)
+      if (s.touching) {
+        if (!this.contacts.has(s.id)) this.contacts.set(s.id, hitTarget(this.targets(), s.x, s.y))
         continue
       }
-      if (this.contacts.has(s.id)) continue
-      this.contacts.add(s.id)
-      let id = hitTarget(this.targets(), s.x, s.y)
-      if (id !== null) presses.push(id)
+      let id = this.contacts.get(s.id)
+      this.contacts.delete(s.id)
+      if (id != null && !s.cancelled && hitTarget(this.targets(), s.x, s.y) === id) taps.push(id)
     }
-    return presses
+    return taps
   }
 
   reset() {

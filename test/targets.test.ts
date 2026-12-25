@@ -38,15 +38,44 @@ function f(id: number, x: number, y: number, touching: boolean, t = 1000): Touch
 
 let touchRouter = () => new TouchRouter(() => [{ id: "clear" as const, rect: { x: 100, y: 100, w: 50, h: 50 } }])
 
-test("a finger presses the target it lands on, at the down", () => {
+test("a finger taps the target it went down on when it lifts there", () => {
   let r = touchRouter()
-  expect(r.push([f(1, 110, 110, true)])).toEqual(["clear"])
-  // Moving and lifting press nothing more, wherever the finger goes.
-  expect(r.push([f(1, 300, 300, true), f(1, 300, 300, false)])).toEqual([])
+  expect(r.push([f(1, 110, 110, true), f(1, 120, 115, true)])).toEqual([])
+  expect(r.push([f(1, 125, 118, false)])).toEqual(["clear"])
 })
 
-test("a finger that lands elsewhere presses nothing, even when it slides onto a target", () => {
+test("a finger that slides off the target taps nothing, unless it lifts back on it", () => {
+  expect(touchRouter().push([f(1, 110, 110, true), f(1, 300, 300, true), f(1, 300, 300, false)])).toEqual([])
+  expect(touchRouter().push([f(1, 110, 110, true), f(1, 300, 300, true), f(1, 120, 120, false)])).toEqual(["clear"])
+})
+
+test("at lift the router tests where the finger left the glass, not its last touching sample", () => {
+  expect(touchRouter().push([f(1, 110, 110, true), f(1, 148, 110, true), f(1, 160, 110, false)])).toEqual([])
+})
+
+test("a finger that lands elsewhere taps nothing, even when it slides onto a target", () => {
   expect(touchRouter().push([f(2, 10, 10, true), f(2, 110, 110, true), f(2, 110, 110, false)])).toEqual([])
+})
+
+test("a contact ended cancelled is no tap: the palm, or a dropped link", () => {
+  expect(touchRouter().push([f(1, 110, 110, true), { ...f(1, 110, 110, false), cancelled: true }])).toEqual([])
+})
+
+test("fingers down together tap each their own target", () => {
+  let r = new TouchRouter(() => [
+    { id: "a" as "a" | "b", rect: { x: 0, y: 0, w: 10, h: 10 } },
+    { id: "b", rect: { x: 20, y: 0, w: 10, h: 10 } },
+  ])
+  expect(r.push([f(1, 5, 5, true), f(2, 25, 5, true)])).toEqual([])
+  expect(r.push([f(2, 25, 5, false), f(1, 5, 5, false)])).toEqual(["b", "a"])
+})
+
+test("a finger's tap fires on the targets as they are at lift", () => {
+  let targets = [{ id: "a" as "a" | "b", rect: { x: 0, y: 0, w: 10, h: 10 } }]
+  let r = new TouchRouter(() => targets)
+  r.push([f(1, 5, 5, true)])
+  targets = [{ id: "b", rect: { x: 0, y: 0, w: 10, h: 10 } }] // the page changed under the finger
+  expect(r.push([f(1, 5, 5, false)])).toEqual([])
 })
 
 test("a pen press on a target ended by a dropped link is no tap", () => {
@@ -57,8 +86,16 @@ test("a pen press on a target ended by a dropped link is no tap", () => {
 
 test("a contact's id is free again once it ends, cancelled or not", () => {
   let r = touchRouter()
-  expect(r.push([f(1, 110, 110, true), { ...f(1, 110, 110, false), cancelled: true }])).toEqual(["clear"])
-  expect(r.push([f(1, 110, 110, true)])).toEqual(["clear"])
+  expect(r.push([f(1, 10, 10, true), { ...f(1, 10, 10, false), cancelled: true }])).toEqual([])
+  expect(r.push([f(1, 110, 110, true), f(1, 110, 110, false)])).toEqual(["clear"])
+  expect(r.push([f(1, 110, 110, true), f(1, 110, 110, false)])).toEqual(["clear"])
+})
+
+test("reset forgets the contacts down: their lifts tap nothing", () => {
+  let r = touchRouter()
+  r.push([f(1, 110, 110, true)])
+  r.reset()
+  expect(r.push([f(1, 110, 110, false)])).toEqual([])
 })
 
 test("a tap fires on the targets as they are at lift", () => {
