@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test"
 import type { PenSample, TouchSample } from "../src/protocol.ts"
-import { PenRouter, TouchRouter } from "../src/targets.ts"
+import { PenRouter, TouchRouter, hitTarget, inkAreaWithout } from "../src/targets.ts"
 
 let router = () => new PenRouter(() => [{ id: "clear" as const, rect: { x: 100, y: 100, w: 50, h: 50 } }])
 
@@ -67,4 +67,33 @@ test("a tap fires on the targets as they are at lift", () => {
   r.push([s(5, 5, true)])
   targets = [{ id: "b", rect: { x: 0, y: 0, w: 10, h: 10 } }] // the page changed under the pen
   expect(r.push([s(5, 5, false)])).toEqual({ ink: [expect.objectContaining({ touching: false })], taps: [], cancelled: 1 })
+})
+
+test("the ink area without a button against the top edge is the three rectangles around it", () => {
+  expect(inkAreaWithout([{ id: "clear", rect: { x: 1200, y: 0, w: 160, h: 80 } }], 1404, 1872)).toEqual([
+    { x: 0, y: 0, w: 1199, h: 81 },
+    { x: 1361, y: 0, w: 43, h: 81 },
+    { x: 0, y: 81, w: 1404, h: 1791 },
+  ])
+  expect(inkAreaWithout([], 1404, 1872)).toEqual([{ x: 0, y: 0, w: 1404, h: 1872 }])
+  expect(inkAreaWithout([{ id: "all", rect: { x: -5, y: -5, w: 2000, h: 2000 } }], 1404, 1872)).toEqual([])
+})
+
+test("no pen-down that taps a target is in the ink area as the agent tests it", () => {
+  let seed = 3
+  let rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648)
+  for (let trial = 0; trial < 200; trial++) {
+    let targets = Array.from({ length: 1 + Math.floor(rand() * 4) }, (_, i) => ({
+      id: `t${i}`,
+      rect: { x: 10 + rand() * 150, y: 10 + rand() * 150, w: 5 + rand() * 40, h: 5 + rand() * 40 },
+    }))
+    let area = inkAreaWithout(targets, 220, 220)
+    for (let i = 0; i < 400; i++) {
+      let x = rand() * 220, y = rand() * 220
+      if (hitTarget(targets, x, y) === null) continue
+      // InkCanvas: m_inkArea.contains(p.toPoint()), the point rounded to the nearest pixel.
+      let px = Math.round(x), py = Math.round(y)
+      expect(area.some(r => px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h)).toBe(false)
+    }
+  }
 })

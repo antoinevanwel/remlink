@@ -10,16 +10,31 @@
 // hover, pass through unchanged for the StrokeBuilder. A stroke or a contact
 // that ends `cancelled` (the link dropped, or the contact proved to be the
 // palm) did not lift, so it is never a tap. Keeping the targets out of the
-// ink area (setInk with the rest of the page) stops the agent inking them.
+// ink area (setInk(inkAreaWithout(targets, ...))) stops the agent inking them.
 
 import type { PenSample, TouchSample } from "./protocol.ts"
-import { inRect, type Rect } from "./rect.ts"
+import { clip, grow, inRect, subtract, type Rect } from "./rect.ts"
 
 export type Target<Id extends string> = { id: Id; rect: Rect }
 
 /** The first target under a point, or null. */
 export function hitTarget<Id extends string>(targets: Target<Id>[], x: number, y: number): Id | null {
   return targets.find(t => inRect(t.rect, x, y))?.id ?? null
+}
+
+/**
+ * The ink area of a width x height screen with these targets on it: the
+ * screen without them, for Link.setInk. Each target is grown by `margin`
+ * and snapped out to whole pixels first. The agent tests a pen-down at its
+ * position rounded to the nearest pixel, PenRouter at the exact one: the
+ * default margin of 1 keeps every pen-down that taps a target out of the
+ * ink area. (One in the margin is ink to the router that the agent does not
+ * draw, which the page's own painting of its strokes shows.) No targets:
+ * the whole screen; targets covering it all: [], no ink.
+ */
+export function inkAreaWithout(targets: Target<string>[], width: number, height: number, margin = 1): Rect[] {
+  let holes = targets.flatMap(t => clip(grow(t.rect, margin), width, height) ?? [])
+  return subtract({ x: 0, y: 0, w: width, h: height }, holes)
 }
 
 type State<Id> = { kind: "ink" } | { kind: "ignore" } | { kind: "tap"; id: Id; x: number; y: number }

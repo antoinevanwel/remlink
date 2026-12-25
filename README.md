@@ -51,8 +51,10 @@ bundler has to do.
   - `remlink/touch`: `PalmFilter`, pen and touch samples in, the fingers'
     samples out (see "Touch").
   - `remlink/targets`: `PenRouter` and `TouchRouter`, the input routed to a
-    page's buttons (see "Targets").
-  - `remlink/rect`: `inRect`, `union`, `grow` and `clip` on `Rect`.
+    page's buttons, and `inkAreaWithout`, the ink area that leaves them out
+    (see "Targets").
+  - `remlink/rect`: `inRect`, `union`, `grow`, `clip` and `subtract` on
+    `Rect`.
   - `remlink/gray-zlib`: page RGBA to the zlib gray IMAGE payload, and
     `deflate` for gray already at hand.
   - `remlink/pixels`: crop or pad a page to the exact screen size.
@@ -151,14 +153,19 @@ link.onPen(samples => {
 the pen is still on it; a stroke that starts anywhere else is ink, also
 where it crosses a target, which matches how the agent settles ink at
 pen-down. A finger presses the target it lands on, at once. Neither takes a
-`cancelled` end for a tap or a press. Give `setInk` the page without its
-targets, so the agent leaves no ink on them.
+`cancelled` end for a tap or a press. `inkAreaWithout` gives the screen
+without the targets as rectangles for `setInk`, so the agent leaves no ink
+on them; call it again whenever the targets change. It keeps a margin of a
+pixel around each target (the `margin` argument), so that no pen-down that
+taps a target is inked, the agent rounding the pen's position where the
+router does not.
 
 ```ts
-import { PenRouter, TouchRouter } from "remlink/targets"
+import { PenRouter, TouchRouter, inkAreaWithout } from "remlink/targets"
 import { StrokeBuilder } from "remlink/strokes"
 
 let targets = () => [{ id: "clear", rect: { x: 1200, y: 40, w: 160, h: 80 } }]
+link.setInk(inkAreaWithout(targets(), 1404, 1872))
 let pen = new PenRouter(targets)
 let touch = new TouchRouter(targets)
 let strokes = new StrokeBuilder()

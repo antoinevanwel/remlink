@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test"
 import { inflateSync } from "node:zlib"
-import { clip, grow, inRect, union } from "../src/rect.ts"
+import { clip, grow, inRect, subtract, union, type Rect } from "../src/rect.ts"
 import { inkBox, MAX_INK_REACH } from "../src/strokes.ts"
 import { cropGray } from "../src/protocol.ts"
 import { deflate } from "../src/gray-zlib.ts"
@@ -47,4 +47,46 @@ test("cropGray takes gray in any buffer, shared memory too", () => {
 test("deflate gives the zlib stream of bytes at hand", async () => {
   let gray = new Uint8Array([0, 255, 128, 7])
   expect(Array.from(inflateSync(await deflate(gray)))).toEqual([0, 255, 128, 7])
+})
+
+test("subtract leaves the rect around a button against its top edge as three rectangles", () => {
+  expect(subtract({ x: 0, y: 0, w: 1404, h: 1872 }, [{ x: 1200, y: 0, w: 160, h: 80 }])).toEqual([
+    { x: 0, y: 0, w: 1200, h: 80 },
+    { x: 1360, y: 0, w: 44, h: 80 },
+    { x: 0, y: 80, w: 1404, h: 1792 },
+  ])
+})
+
+test("subtract merges a piece into the one above it with the same edges", () => {
+  // Two buttons side by side, of different heights: the strip right of both is one rect.
+  let out = subtract({ x: 0, y: 0, w: 400, h: 300 }, [{ x: 0, y: 0, w: 100, h: 50 }, { x: 200, y: 0, w: 100, h: 80 }])
+  expect(out).toEqual([
+    { x: 100, y: 0, w: 100, h: 50 },
+    { x: 300, y: 0, w: 100, h: 80 }, // one rect over two bands
+    { x: 0, y: 50, w: 200, h: 30 },
+    { x: 0, y: 80, w: 400, h: 220 },
+  ])
+})
+
+test("subtract of nothing is the rect; of everything, nothing", () => {
+  let r = { x: 5, y: 6, w: 7, h: 8 }
+  expect(subtract(r, [])).toEqual([r])
+  expect(subtract(r, [{ x: 0, y: 0, w: 100, h: 100 }])).toEqual([])
+  expect(subtract(r, [{ x: 50, y: 50, w: 10, h: 10 }])).toEqual([r]) // a hole outside it
+})
+
+test("subtract covers every pixel outside the holes exactly once, and none inside", () => {
+  let seed = 7
+  let rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed % n)
+  let r = { x: 2, y: 3, w: 30, h: 25 }
+  let has = (q: Rect, x: number, y: number) => inRect(q, x + 0.5, y + 0.5)
+  for (let trial = 0; trial < 300; trial++) {
+    let holes = Array.from({ length: rand(7) }, () => ({ x: rand(36), y: rand(32), w: 1 + rand(12), h: 1 + rand(12) }))
+    let out = subtract(r, holes)
+    for (let y = 0; y < 32; y++)
+      for (let x = 0; x < 36; x++) {
+        let want = has(r, x, y) && !holes.some(h => has(h, x, y)) ? 1 : 0
+        expect([x, y, out.filter(q => has(q, x, y)).length]).toEqual([x, y, want])
+      }
+  }
 })
