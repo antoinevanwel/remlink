@@ -193,7 +193,9 @@ link.onPen(samples => {
   let { ink, taps } = pen.push(samples)
   strokes.push(ink) // draw what it returns
   for (let id of taps) press(id)
-  for (let id of touch.push(palm.pen(samples))) press(id)
+  // The pen's arrival shows a finger down to be the hand: PalmFilter ends it,
+  // cancelled, and the router forgets it. Never a tap, so nothing to press.
+  touch.push(palm.pen(samples))
 })
 link.onTouch(samples => {
   for (let id of touch.push(palm.touch(samples))) press(id)
