@@ -317,7 +317,9 @@ package 'solid-js'").
   "connected" status already in. `hosts` is an accessor, read at every
   connect (`() => list` for a fixed one); `spawn` defaults to `spawnSsh`,
   `ssh` through `flux:subprocess`. Unmounting the component disposes the
-  link. How to word its status is the app's.
+  link. How to word its status is the app's. The link's types
+  (`LinkStatus`, `Spawn`, `SpawnTarget`, `ServerProcess`, `Link`,
+  `LinkOptions`, `InkArea`) and `USB_HOST` are exported here too.
 - The gray pack: an IMAGE's gray is one byte a pixel, a texel four, so a
   pass that packs four gray pixels a texel makes a texture whose readback
   is the IMAGE as it is. The app writes `float grayAt(ivec2 p)`, the gray
