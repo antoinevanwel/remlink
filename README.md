@@ -55,8 +55,12 @@ bundler has to do.
     (see "Targets").
   - `remlink/rect`: `inRect`, `union`, `grow`, `clip` and `subtract` on
     `Rect`.
-  - `remlink/gray-zlib`: page RGBA to the zlib gray IMAGE payload, and
-    `deflate` for gray already at hand.
+  - `remlink/orientation`: the screen as the viewer holds the tablet, and
+    positions, rects and samples mapped between it and the tablet's pixels
+    (see "A turned page").
+  - `remlink/gray-zlib`: page RGBA to the zlib gray IMAGE payload (turned
+    back to the tablet's pixels for a landscape page), and `deflate` for
+    gray already at hand.
   - `remlink/pixels`: crop or pad a page to the exact screen size.
   - `remlink/testing`: `fakeAgent`, a fake tablet for an app's tests (see
     "Testing an app").
@@ -178,6 +182,37 @@ link.onPen(samples => {
 link.onTouch(samples => {
   for (let id of touch.push(palm.touch(samples))) press(id)
 })
+```
+
+## A turned page
+
+remlink speaks the tablet's own portrait pixels, HELLO's `width` x `height`
+(1404 x 1872): images go out in them and samples come back in them. A page
+shown turned works in the viewer's pixels instead, and `remlink/orientation`
+maps between the two. `"landscape"` is the tablet turned a quarter
+clockwise, its left edge on top; `grayZlib(rgba, w, h, "landscape")` takes
+the viewer's pixels the same way. Positions are continuous, like the
+samples: edges, not pixel indices. `penToViewer` turns the pen's
+`tiltX` / `tiltY` with its position.
+
+```ts
+import { penToViewer, rectToTablet, touchToViewer, viewerSize, type Orientation } from "remlink/orientation"
+
+let o: Orientation = "landscape"
+const W = 1404, H = 1872 // HELLO's width and height
+let view = viewerSize(o, W, H) // 1872 x 1404: lay the page out in this
+// The targets in the viewer's pixels; the routers then work in them too.
+let targets = () => [{ id: "clear", rect: { x: 1680, y: 40, w: 160, h: 80 } }]
+link.setInk(inkAreaWithout(targets(), view.width, view.height).map(r => rectToTablet(o, r, W, H)))
+link.onPen(samples => {
+  let turned = samples.map(s => penToViewer(o, s, W, H))
+  let { ink, taps } = pen.push(turned)
+  // ...
+})
+link.onTouch(samples => {
+  for (let id of touch.push(palm.touch(samples).map(s => touchToViewer(o, s, W, H)))) press(id)
+})
+// A dirty rect of the page, in the viewer's pixels, goes out at rectToTablet(o, dirty, W, H).
 ```
 
 ## Touch
@@ -313,7 +348,7 @@ scp device/probe/build/epaper_probe <host>:/tmp/ && ssh <host> /tmp/epaper_probe
 ## Development
 
 ```sh
-bun test         # protocol, strokes, rects, gray-zlib, the palm filter, targets, and the link against the fake agent
+bun test         # protocol, strokes, rects, orientation, gray-zlib, the palm filter, targets, and the link against the fake agent
 bun run check    # typecheck
 ```
 

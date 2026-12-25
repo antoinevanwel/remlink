@@ -4,15 +4,19 @@
 // to run it in a worker.
 
 import { rgbaToGray, rotateGrayCounterClockwise } from "./protocol.ts"
+import type { Orientation } from "./orientation.ts"
 
 /**
  * Premultiplied RGBA8 -> 8-bit gray -> zlib (RFC 1950), the IMAGE payload.
- * `landscape`: the pixels are the landscape view (the page turned a quarter
- * clockwise), so turn them back into the tablet's portrait pixels first; the
- * payload is then height x width.
+ * `orientation`: how the viewer holds the tablet (remlink/orientation). For
+ * "landscape" the pixels are the viewer's (the tablet turned a quarter
+ * clockwise), so they are turned back into the tablet's portrait pixels
+ * first; the payload is then height x width. `true` and `false` still mean
+ * "landscape" and "portrait".
  */
-export async function grayZlib(rgba: Uint8Array, width: number, height: number, landscape = false): Promise<Uint8Array> {
+export async function grayZlib(rgba: Uint8Array, width: number, height: number, orientation: Orientation | boolean = "portrait"): Promise<Uint8Array> {
   let gray = rgbaToGray(rgba, width, height)
+  let landscape = orientation === true || orientation === "landscape"
   return deflate(landscape ? rotateGrayCounterClockwise(gray, width, height) : gray)
 }
 

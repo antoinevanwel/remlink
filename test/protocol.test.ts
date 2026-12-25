@@ -172,6 +172,8 @@ test("grayZlib gives the zlib stream of the page's gray, turned to portrait for 
   let rgba = new Uint8Array([0, 0, 0, 255, 255, 255, 255, 255, 128, 128, 128, 255, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 255])
   expect(Array.from(inflateSync(await grayZlib(rgba, 3, 2)))).toEqual([0, 255, 128, 255, 0, 0])
   expect(Array.from(inflateSync(await grayZlib(rgba, 3, 2, true)))).toEqual([128, 0, 255, 0, 0, 255])
+  expect(Array.from(inflateSync(await grayZlib(rgba, 3, 2, "landscape")))).toEqual([128, 0, 255, 0, 0, 255])
+  expect(Array.from(inflateSync(await grayZlib(rgba, 3, 2, "portrait")))).toEqual([0, 255, 128, 255, 0, 0])
 })
 
 test("premultiplied RGBA becomes gray composited over white", () => {

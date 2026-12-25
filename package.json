@@ -12,6 +12,7 @@
     "./pixels": "./src/pixels.ts",
     "./gray-zlib": "./src/gray-zlib.ts",
     "./rect": "./src/rect.ts",
+    "./orientation": "./src/orientation.ts",
     "./targets": "./src/targets.ts",
     "./testing": "./src/testing.ts"
   },
