@@ -37,12 +37,15 @@ the tablet's own UI comes back.
 The package contains TypeScript sources and has no build step. Your runtime or
 bundler must only remove the types.
 
+Node does not remove the types of packages in `node_modules`. With Node, use a
+bundler, or a loader such as `tsx`.
+
 ## Quick start
 
 1. Install the package:
 
    ```sh
-   bun add github:antoinevanwel/remlink
+   bun add github:antoinevanwel/remlink#v0.6.0
    ```
 
 2. Connect the tablet by USB.
@@ -654,8 +657,14 @@ The package downloads the server of the last release. If you change the server,
 
 ### Release
 
-A `vX.Y.Z` tag starts a GitHub workflow. The workflow builds the server and
-publishes it as a GitHub Release.
+1. Set the new version in `package.json`, in `device/CMakeLists.txt` and in the
+   install command of the [quick start](#quick-start).
+2. Commit the change and add a `vX.Y.Z` tag.
+3. Push the commit and the tag together. `deploy.sh` downloads the server of the
+   version in `package.json`, so that release must exist.
+
+The tag starts a GitHub workflow. The workflow builds the server and publishes
+it as a GitHub Release.
 
 ## License
 

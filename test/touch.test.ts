@@ -67,3 +67,15 @@ test("a custom window, and reset", () => {
   let b = finger(210, 1)
   expect(f.touch([b])).toEqual([b]) // the pen is forgotten too
 })
+
+test("after a reconnect, whose server's clock starts again, a finger is a finger", () => {
+  let f = new PalmFilter()
+  f.pen([pen(599_000, true), pen(600_000, false)])
+  // A touch batch a little behind the pen's is still of the same clock.
+  expect(f.touch([finger(599_990, 0), finger(600_010, 0, false)])).toEqual([])
+
+  let down = finger(20_000, 0), up = finger(20_050, 0, false)
+  expect(f.touch([down, up])).toEqual([down, up])
+  let later = finger(600_100, 1) // the old time is forgotten, not waiting ahead
+  expect(f.touch([later])).toEqual([later])
+})

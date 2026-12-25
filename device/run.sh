@@ -29,6 +29,10 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 LOCK=/tmp/remlink.lock
 SETTLE_S=15
 
+# stderr is the SSH link: once that has dropped, a log line raises SIGPIPE,
+# which would end this script before restore() has brought xochitl back.
+trap '' PIPE
+
 log() { echo "run.sh: $*" >&2; }
 
 # Ask a previous session's server to quit; its run.sh restores xochitl and

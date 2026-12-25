@@ -137,6 +137,20 @@ async function readLines(stream: ReadableStream<Uint8Array>, onLine: (line: stri
 }
 
 /**
+ * Calls every listener with `value`. An error in one is the app's: it is
+ * reported, and neither the other listeners nor the link suffer from it.
+ */
+function notify<T>(name: string, listeners: Set<(value: T) => void>, value: T) {
+  for (let l of listeners) {
+    try {
+      l(value)
+    } catch (e) {
+      console.error(`remlink: an ${name} listener failed:`, e)
+    }
+  }
+}
+
+/**
  * Makes a link to the tablet. The link does not connect until you call
  * `connect()`. Each `on...` method returns a function that removes the listener.
  */
@@ -162,7 +176,7 @@ export function createLink(options: LinkOptions) {
 
   function setStatus(next: LinkStatus) {
     status = next
-    for (let l of statusListeners) l(next)
+    notify("onStatus", statusListeners, next)
   }
 
   /**
@@ -172,11 +186,11 @@ export function createLink(options: LinkOptions) {
   function release(s: Session) {
     let lifts = Array.from(s.contacts.values(), (c): TouchSample => ({ ...c, pressure: 0, size: 0, touching: false, cancelled: true }))
     s.contacts.clear()
-    if (lifts.length) for (let l of touchListeners) l(lifts)
+    if (lifts.length) notify("onTouch", touchListeners, lifts)
     let pen = s.pen
     s.pen = null
     if (pen && (pen.touching || pen.inRange)) {
-      for (let l of penListeners) l([{ ...pen, pressure: 0, touching: false, inRange: false, cancelled: true }])
+      notify("onPen", penListeners, [{ ...pen, pressure: 0, touching: false, inRange: false, cancelled: true }])
     }
   }
 
@@ -219,15 +233,16 @@ export function createLink(options: LinkOptions) {
         clearTimeout(helloTimer)
         if (ink !== true) mine.writer.write(inkFrame()).catch(() => {})
         setStatus({ state: "connected", host, hello: f })
-        for (let l of helloListeners) l(f)
+        notify("onHello", helloListeners, f)
       } else if (f.type === "pen") {
         mine.pen = f.samples.at(-1) ?? mine.pen
-        for (let l of penListeners) l(f.samples)
+        notify("onPen", penListeners, f.samples)
       } else if (f.type === "touch") {
         for (let s of f.samples) s.touching ? mine.contacts.set(s.id, s) : mine.contacts.delete(s.id)
-        for (let l of touchListeners) l(f.samples)
+        notify("onTouch", touchListeners, f.samples)
       }
     }
+    let failure: string | undefined // of the stream itself: not the server's frames
     try {
       let decoder = new FrameDecoder()
       let reader = proc.stdout.getReader()
@@ -237,7 +252,11 @@ export function createLink(options: LinkOptions) {
         for (let f of decoder.push(value)) dispatch(f)
       }
     } catch (e) {
-      lastLine = String(e)
+      // Nothing after it can be read, and ssh would not end by itself: a
+      // server that has had no PING yet waits for one for ever.
+      failure = e instanceof Error ? e.message : String(e)
+      log(failure)
+      proc.kill()
     } finally {
       clearTimeout(helloTimer)
       clearInterval(pinger)
@@ -252,7 +271,7 @@ export function createLink(options: LinkOptions) {
     let error =
       exit.code === 127 || /No such file|not found/.test(lastLine)
         ? `remlink server not installed on the tablet${options.installHint ? `: ${options.installHint}` : ""}`
-        : lastLine || `ssh exited with ${exit.code ?? exit.signal}`
+        : failure || lastLine || `ssh exited with ${exit.code ?? exit.signal}`
     return { connected: false, error: `${host}: ${error}` }
   }
 

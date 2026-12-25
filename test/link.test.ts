@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test"
+import { test, expect, spyOn } from "bun:test"
 import { createLink, type LinkStatus } from "../src/link.ts"
 import { ENCODING, WAVEFORM } from "../src/protocol.ts"
 import { fakeServer } from "../src/testing.ts"
@@ -297,4 +297,59 @@ test("disconnect() ends them too, once", async () => {
   await tick()
   expect(touches.map(s => [s.id, s.touching, s.cancelled])).toEqual([[4, true, undefined], [4, false, true]])
   expect(pens.map(s => [s.touching, s.inRange])).toEqual([[false, true], [false, false]])
+})
+
+test("a listener that throws is reported, and stops neither the other listeners nor the link", async () => {
+  let errors = spyOn(console, "error").mockImplementation(() => {})
+  try {
+    let tablet = fakeServer()
+    let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
+    let bug = new Error("a bug in the app")
+    let fail = () => {
+      throw bug
+    }
+    link.onStatus(fail)
+    link.onHello(fail)
+    link.onPen(fail)
+    link.onTouch(fail)
+    let pens = 0, touches = 0
+    link.onPen(() => pens++)
+    link.onTouch(() => touches++)
+    link.connect()
+    await tablet.waitForSession()
+    tablet.pen([{ touching: true }])
+    await tick()
+    tablet.pen([{}])
+    tablet.touch([{ id: 0 }])
+    await tick()
+    expect([pens, touches]).toEqual([2, 1])
+    expect(link.isConnected()).toBe(true)
+    expect(await link.sendImage({ x: 0, y: 0, w: 1, h: 1 }, new Uint8Array([0]), ENCODING.RAW)).toBe(true)
+    let reported = errors.mock.calls.map(([message]) => String(message).match(/on[A-Z][a-z]+/)?.[0])
+    expect(reported).toEqual(["onStatus", "onStatus", "onHello", "onPen", "onPen", "onTouch"])
+    expect(errors.mock.calls[0][1]).toBe(bug)
+    link.dispose()
+    await tick()
+  } finally {
+    errors.mockRestore()
+  }
+})
+
+test("bytes that are no frames end the session, before HELLO and after it", async () => {
+  for (let greet of [false, true]) {
+    let tablet = fakeServer({ greet })
+    let lines: string[] = []
+    let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: line => lines.push(line) })
+    link.connect()
+    let session = await tablet.waitForSession()
+    await tick()
+    session.send(new TextEncoder().encode("Welcome!\n")) // a login script that prints
+    await tick()
+    await tick()
+    expect(session.ended).toBe(true) // killed, not left to hang
+    expect(lines).toEqual([expect.stringContaining("bad frame length")])
+    // The link tries again from here, as after any error.
+    expect(link.status()).toEqual({ state: "error", message: greet ? "tablet: connection lost" : `tablet: ${lines[0]}` })
+    link.dispose()
+  }
 })

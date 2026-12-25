@@ -106,8 +106,8 @@ export function createTabletInput<Id extends string>(options: TabletInputOptions
 
   onSettled(() => {
     let off = [
-      // The samples' clock starts again with every server: by the old one's,
-      // a finger would long pass for the hand.
+      // The samples' clock starts again with every server: the old one's
+      // times say nothing about the hand.
       link.onHello(() => palm.reset()),
       link.onPen(onPen),
       link.onTouch(samples => {

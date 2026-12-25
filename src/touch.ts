@@ -14,7 +14,8 @@
 //
 // Feed it every pen batch and every touch batch as they come; both return
 // the fingers' samples, to handle the same way. Times are the samples' `t`,
-// one clock for pen and touch.
+// one clock for pen and touch. It starts again with every server, so after a
+// reconnect the pen's last time can lie far ahead: it is then forgotten.
 
 import type { PenSample, TouchSample } from "./protocol.ts"
 
@@ -61,6 +62,9 @@ export class PalmFilter {
       let known = this.contacts.get(s.id)
       if (known === undefined) {
         if (!s.touching) continue // the end of a contact never seen to start
+        // Pen and touch come in batches of their own, so a contact can be a
+        // little older than the pen's leaving; much older is a new clock.
+        if (s.t < this.penLeftAt - this.palmMs) this.penLeftAt = -Infinity
         let palm = this.penInRange || s.t - this.penLeftAt < this.palmMs
         this.contacts.set(s.id, palm ? null : s)
         if (!palm) out.push(s)
