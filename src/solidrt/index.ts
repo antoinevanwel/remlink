@@ -1,3 +1,9 @@
+/**
+ * Connects a SolidRT app to the tablet. Call the `create...` functions in a
+ * component body. They stop when the component unmounts.
+ * @module
+ */
+
 // remlink/solidrt: the glue a SolidRT app on the tablet needs, on top of
 // the rest of remlink. Its link (link.ts), the tablet's gray made on the
 // GPU (gray.ts), a SolidRT subtree mirrored to the tablet (mirror.tsx), the

@@ -1,0 +1,10 @@
+{
+  "name": "remlink-api-docs",
+  "description": "Writes docs/api/ from the doc comments in src/. Separate from the root package, because TypeDoc does not support TypeScript 7.",
+  "private": true,
+  "devDependencies": {
+    "typedoc": "0.28.20",
+    "typedoc-plugin-markdown": "4.14.1",
+    "typescript": "6.0.3"
+  }
+}

@@ -25,6 +25,7 @@ the tablet's own UI comes back.
   [environment variables](#environment-variables),
   [firmware updates](#after-a-firmware-update)
 - [Development](#development)
+- [License](#license)
 
 ## Requirements
 
@@ -117,8 +118,8 @@ before you send the next image. This keeps your app at the speed of the screen.
 The promise resolves to `false` when there is no link or when the link drops.
 In that case, send the area again later.
 
-For RGBA pixels, use [`grayZlib`](#remlinkgray-zlib). For video or animation,
-use a fast [`WAVEFORM`](#remlinkprotocol).
+For RGBA pixels, use [`grayZlib`](docs/api/gray-zlib.md#grayzlib). For video or animation,
+use a fast [`WAVEFORM`](docs/api/protocol.md#waveform).
 
 ### Control the ink
 
@@ -313,7 +314,7 @@ tablet.drop() // the link drops
 await tablet.waitForSession(2) // the link connects again
 ```
 
-See [`remlink/testing`](#remlinktesting) for the options.
+See [`remlink/testing`](docs/api/testing.md#fakeserveroptions) for the options.
 
 ## SolidRT
 
@@ -412,7 +413,7 @@ let input = createTabletInput({
   turn.
 
 For a page without buttons, or with its own routing, use
-[`createTabletInk`](#createtabletink) instead. Give it the ink samples
+[`createTabletInk`](docs/api/solidrt.md#createtabletink) instead. Give it the ink samples
 yourself. For a landscape page, first convert them with `penToViewer`.
 
 ### Send your own shader
@@ -457,386 +458,24 @@ samples follows `app.advance(ms)`.
 
 ## API reference
 
-Import each module by its own path. There is no `remlink` root module. The
-types and comments in `src/` give more details.
+Import each module by its own path. There is no `remlink` root module.
 
 | Module | Purpose |
 |---|---|
-| [`remlink/link`](#remlinklink) | Connect to the tablet. |
-| [`remlink/protocol`](#remlinkprotocol) | Sample types, constants, gray conversion and frame codecs. |
-| [`remlink/gray-zlib`](#remlinkgray-zlib) | Make image data. |
-| [`remlink/pixels`](#remlinkpixels) | Fit a page to the size of the screen. |
-| [`remlink/strokes`](#remlinkstrokes) | Make lines from pen samples. |
-| [`remlink/touch`](#remlinktouch) | Remove the hand from the touch input. |
-| [`remlink/targets`](#remlinktargets) | Find taps on buttons. |
-| [`remlink/rect`](#remlinkrect) | Calculate with rectangles. |
-| [`remlink/orientation`](#remlinkorientation) | Convert between portrait and landscape. |
-| [`remlink/testing`](#remlinktesting) | Test without a tablet. |
-| [`remlink/solidrt`](#remlinksolidrt) | Use remlink in a SolidRT app. |
-
-### `remlink/link`
-
-#### `createLink(options)`
-
-```ts
-function createLink(options: LinkOptions): Link
-```
-
-Makes a link. The link does not connect until you call `connect()`.
-
-| Option | Type | Default | Description |
-|---|---|---|---|
-| `hosts` | `() => string[]` | required | The SSH destinations. The link tries them in order at each connection. |
-| `spawn` | `(target: SpawnTarget) => ServerProcess` | required | Starts `ssh` with `target.sshArgs`. Returns the process with web streams. |
-| `installHint` | `string` | none | Tells your user how to install the server. The link adds it to the error when the tablet has no server. |
-| `log` | `(line: string) => void` | `console.log` | Gets the log lines of the server. |
-| `remoteCommand` | `string` | `REMOTE_RUN` | The path of the launcher on the tablet. |
-
-`SpawnTarget` also has `host` and `command`, for a `spawn` that does not use
-`ssh`.
-
-#### `Link`
-
-| Method | Returns | Description |
-|---|---|---|
-| `connect()` | `void` | Connects. If the link drops, it connects again until you stop it. |
-| `disconnect()` | `void` | Tells the server to quit. The tablet's own UI comes back. |
-| `dispose()` | `void` | Stops the SSH process immediately. Use it for teardown. |
-| `status()` | `LinkStatus` | The current status. |
-| `isConnected()` | `boolean` | `true` when the state is `"connected"`. |
-| `onStatus(fn)` | `() => void` | Calls `fn` with each new `LinkStatus`. |
-| `onHello(fn)` | `() => void` | Calls `fn` with a `Hello` after each connection. |
-| `onPen(fn)` | `() => void` | Calls `fn` with each batch of `PenSample`. |
-| `onTouch(fn)` | `() => void` | Calls `fn` with each batch of `TouchSample`. |
-| `setInk(area)` | `void` | Sets where the server draws ink: `true`, `false` or `Rect[]`. |
-| `sendImage(rect, data, encoding, waveform?)` | `Promise<boolean>` | Sends an image to a rectangle. `true`: the image is drawn. |
-| `sendPage(zlibGray, width, height, waveform?)` | `Promise<boolean>` | Sends an image to the full screen. `true`: the image is drawn. |
-| `clear(waveform?)` | `Promise<boolean>` | Makes the screen white. `true`: the command is sent. |
-
-Each `on...` method returns a function that removes the listener.
-
-#### `LinkStatus`
-
-| `state` | Other fields |
-|---|---|
-| `"idle"` | none |
-| `"connecting"` | `host` |
-| `"connected"` | `host`, `hello` |
-| `"error"` | `message`. The link tries again after 3 s. |
-
-#### Constants
-
-| Name | Value |
-|---|---|
-| `USB_HOST` | `"root@10.11.99.1"`, the USB address of each reMarkable |
-| `REMOTE_RUN` | `"/home/root/remlink/run.sh"` |
-
-### `remlink/protocol`
-
-#### `PenSample`
-
-| Field | Type | Description |
-|---|---|---|
-| `t` | `number` | Time in ms from the start of the server. |
-| `x`, `y` | `number` | Position in screen pixels, with fractions. |
-| `pressure` | `number` | 0 to 1. |
-| `tiltX`, `tiltY` | `number` | -9000 to 9000. |
-| `distance` | `number` | Hover distance, 0 to 255. |
-| `touching` | `boolean` | The pen is on the screen. |
-| `inRange` | `boolean` | The pen is on or near the screen. |
-| `eraser` | `boolean` | The eraser end is in use. |
-| `sideButton` | `boolean` | The side button is pressed. |
-| `cancelled` | `true`, optional | The stroke ended without a lift. See [cancelled samples](#cancelled-samples). |
-
-#### `TouchSample`
-
-| Field | Type | Description |
-|---|---|---|
-| `t` | `number` | Time in ms, on the same clock as `PenSample`. |
-| `id` | `number` | Identifies the contact while it is down. |
-| `x`, `y` | `number` | Position in screen pixels, with fractions. |
-| `pressure` | `number` | 0 to 1. |
-| `size` | `number` | The longer axis of the contact, 0 to 255, in units of the touchscreen. |
-| `touching` | `boolean` | `false` in the last sample of a contact. |
-| `cancelled` | `true`, optional | The contact ended without a lift. See [cancelled samples](#cancelled-samples). |
-
-#### `Hello`
-
-| Field | Type | Description |
-|---|---|---|
-| `width`, `height` | `number` | The size of the screen in pixels. |
-| `proto` | `number` | The protocol version of the server. |
-| `firmware` | `string` | The firmware version of the tablet. |
-| `server` | `string` | The version of the server. |
-
-An old server does not have all functions. Touch input needs `proto` 2 or
-later. Ink rectangles need `proto` 3 or later. An older server draws ink on the
-full screen instead.
-
-#### Constants
-
-| Name | Description |
-|---|---|
-| `WAVEFORM.AUTO` | Refreshes in grays. This is the default. |
-| `WAVEFORM.ANIMATION`, `.MONO`, `.PEN` | Refresh fast, in black and white only. About 1 s after the last image, the area goes back to grays. |
-| `ENCODING.RAW` | The image data is not compressed. |
-| `ENCODING.ZLIB` | The image data is zlib-compressed. |
-
-#### Gray functions
-
-| Function | Description |
-|---|---|
-| `rgbaToGray(rgba, width, height)` | Converts premultiplied RGBA to gray, on white. |
-| `cropGray(gray, width, rect)` | Gets the bytes of `rect` from an image that is `width` pixels wide. |
-| `rotateGrayCounterClockwise(gray, width, height)` | Turns a landscape image to the tablet's portrait pixels. |
-
-#### Frame codecs
-
-Most apps do not use these functions, because `createLink` uses them for you.
-[docs/protocol.md](docs/protocol.md) describes the frames.
-
-| Side | Encode | Decode |
-|---|---|---|
-| Computer | `encodeImage`, `encodeClear`, `encodeSetInk`, `encodeBye`, `encodePing` | `FrameDecoder` |
-| Server (for tests) | `encodeHello`, `encodePen`, `encodeTouch`, `encodeAck` | `HostFrameDecoder` |
-
-### `remlink/gray-zlib`
-
-| Function | Returns | Description |
-|---|---|---|
-| `grayZlib(rgba, width, height, orientation?)` | `Promise<Uint8Array>` | Converts premultiplied RGBA to compressed gray. For `"landscape"`, it also turns the image to portrait. |
-| `deflate(data)` | `Promise<Uint8Array>` | Compresses gray data. |
-
-Use the result with `sendPage`, or with `sendImage` and `ENCODING.ZLIB`. The
-conversion of a full page can take some hundred ms. If your app has a UI,
-convert in a worker.
-
-### `remlink/pixels`
-
-| Function | Returns | Description |
-|---|---|---|
-| `fitPixels(img, width, height)` | `Pixels` | Crops the image, or adds white, to get the given size. |
-
-`Pixels` is `{ width, height, data }`, with premultiplied RGBA data.
-
-### `remlink/strokes`
-
-| Name | Description |
-|---|---|
-| `new StrokeBuilder()` | Makes lines from pen samples, with the same width as the server's ink. |
-| `.push(samples)` | Returns a `PenUpdate`. |
-| `.reset()` | Forgets the current stroke. |
-| `inkBox(x, y)` | Returns the area that the ink can change around a sample. |
-| `inkWidth(pressure)` | Returns the ink width in pixels, 2 to 6. |
-| `MAX_INK_REACH` | The maximum distance from a stroke to its ink: 12 pixels. |
-| `ERASER_WIDTH` | The width of the eraser: 24 pixels. |
-
-`PenUpdate` has these fields:
-
-| Field | Type | Description |
-|---|---|---|
-| `finished` | `Chunk[]` | The lines that this batch completed. |
-| `live` | `Chunk \| null` | The line in progress. |
-| `hover` | `Hover \| null` | The position of the pen when it is near the screen. |
-
-A `Chunk` is `{ points, width, eraser }`. `points` is a flat list:
-`[x0, y0, x1, y1, ...]`. One stroke can have many chunks, because the width
-changes with the pressure.
-
-### `remlink/touch`
-
-| Name | Description |
-|---|---|
-| `new PalmFilter(palmMs?)` | Makes a filter. `palmMs` is the time after the pen goes away in which a new contact is the hand. The default is 500. |
-| `.pen(samples)` | Takes pen samples. Returns a cancelled `TouchSample` for each contact that is the hand. |
-| `.touch(samples)` | Takes touch samples. Returns the samples of the fingers. |
-| `.reset()` | Forgets all contacts and the pen. |
-
-### `remlink/targets`
-
-A `Target` is `{ id, rect }`.
-
-| Name | Description |
-|---|---|
-| `new PenRouter(targets)` | Makes a router for the pen. `targets` is a function that returns `Target[]`. |
-| `.push(samples)` | Returns `{ ink, taps, cancelled }`. |
-| `new TouchRouter(targets)` | Makes a router for fingers. Give it only samples from `PalmFilter`. |
-| `.push(samples)` | Returns the `id` of each target with a tap. |
-| `.reset()` | Forgets the current input. Both routers have it. |
-| `inkAreaWithout(targets, width, height, margin?)` | Returns the screen without the targets, for `setInk`. The default margin is 1 pixel. |
-| `hitTarget(targets, x, y)` | Returns the `id` of the first target at a point, or `null`. |
-
-`PenRouter.push` returns these fields:
-
-| Field | Type | Description |
-|---|---|---|
-| `ink` | `PenSample[]` | The ink and hover samples, for `StrokeBuilder`. |
-| `taps` | `Id[]` | The targets with a tap, in order. |
-| `cancelled` | `number` | The number of strokes that started on a target but were not taps. |
-
-The eraser does not tap. A stroke of the eraser that starts on a target has no
-effect.
-
-### `remlink/rect`
-
-A `Rect` is `{ x, y, w, h }`, in screen pixels.
-
-| Function | Returns | Description |
-|---|---|---|
-| `inRect(r, x, y)` | `boolean` | Is the point in `r`? |
-| `within(r, outer)` | `boolean` | Is `r` fully in `outer`? |
-| `union(a, b)` | `Rect \| null` | The smallest rectangle around both. `null` is an empty area. |
-| `grow(r, by)` | `Rect` | `r`, larger by `by` pixels on each side. |
-| `clip(r, width, height)` | `Rect \| null` | The part of `r` on the screen, in whole pixels. |
-| `subtract(r, holes)` | `Rect[]` | `r` without the holes. |
-
-### `remlink/orientation`
-
-`Orientation` is `"portrait"` or `"landscape"`. In all functions, `width` and
-`height` are the portrait size of the tablet.
-
-| Function | Description |
-|---|---|
-| `viewerSize(o, width, height)` | Returns the size of the screen for the viewer. |
-| `penToViewer(o, sample, width, height)` | Converts a pen sample, with its tilt. |
-| `touchToViewer(o, sample, width, height)` | Converts a touch sample. |
-| `rectToViewer(o, r, width, height)` | Converts a rectangle to the viewer's pixels. |
-| `rectToTablet(o, r, width, height)` | Converts a rectangle to the tablet's pixels. |
-| `toViewer(o, x, y, width, height)` | Converts a position to the viewer's pixels. |
-| `toTablet(o, x, y, width, height)` | Converts a position to the tablet's pixels. |
-
-A position is a point, not the index of a pixel. `(0, 0)` is the corner of the
-screen.
-
-### `remlink/testing`
-
-#### `fakeServer(options?)`
-
-| Option | Type | Default | Description |
-|---|---|---|---|
-| `hello` | `Partial<Hello>` | 1404 x 1872, current `proto` | The fields of the HELLO frame. |
-| `greet` | `boolean` | `true` | Sends HELLO at the start of a session. |
-| `ackImages` | `boolean` | `true` | Acknowledges each image. |
-| `exitOnBye` | `boolean` | `true` | Ends the session when the link disconnects. |
-| `reachable` | `(host: string) => boolean` | all hosts | Tells if a host answers. |
-| `installed` | `boolean` | `true` | Set to `false` for a tablet without the server. |
-| `clock` | `() => number` | `Date.now` | The clock for the time of the samples. |
-
-#### `FakeServer`
-
-| Member | Description |
-|---|---|
-| `spawn` | Give this to `createLink`. |
-| `sessions` | All sessions, one for each connection attempt. |
-| `session` | The newest session, if it runs. |
-| `waitForSession(n?)` | Waits for session number `n`. The default is 1. |
-| `pen(samples)`, `touch(samples)` | Send samples to your app. You can omit fields. |
-| `drop()` | Drops the link. |
-
-#### `FakeSession`
-
-| Member | Description |
-|---|---|
-| `received` | All decoded frames from your app. |
-| `target` | The `SpawnTarget` of the session. |
-| `ended`, `error` | Tell if the session ended, and if your app sent incorrect data. |
-| `until(predicate)` | Waits until `predicate(received)` is true. |
-| `waitForFrames(n)` | Waits until your app has sent `n` frames. |
-| `hello(fields?)`, `ack(seq)` | Send HELLO or ACK, when the automatic answer is off. |
-| `pen(samples)`, `touch(samples)` | Send samples to your app. |
-| `send(bytes)`, `log(text)` | Write to the stdout or stderr of the session. |
-| `exit(code?)` | Ends the session. The default code is 255, a lost connection. |
-
-### `remlink/solidrt`
-
-Call the `create...` functions in a component body. They stop when the
-component unmounts. This module also exports `USB_HOST` and the types of
-`remlink/link`.
-
-#### `createTabletLink(options)`
-
-Takes the options of [`createLink`](#createlinkoptions). Here `spawn` is
-optional, and its default is `spawnSsh`. Returns a `Link` with these changes:
-
-| Member | Description |
-|---|---|
-| `status()` | A signal with the `LinkStatus`. |
-| `isConnected()` | Reads the `status` signal. |
-| `hellos()` | A signal with the number of connections. The mirror uses it to send the page again. |
-
-#### `createTabletMirror(options)`
-
-| Option | Type | Default | Description |
-|---|---|---|---|
-| `link` | `TabletLink` or `Link` | required | The link to the tablet. |
-| `width`, `height` | `number` | required | The portrait size of the tablet. |
-| `orientation` | `Orientation`, or a function | `"portrait"` | The orientation of the page. |
-| `region` | `Rect`, or a function | full screen | The part of the screen that the mirror uses, in the viewer's pixels. |
-| `waveform` | `Waveform` | `WAVEFORM.AUTO` | Use `WAVEFORM.MONO` for a page that is only black and white. |
-| `pushOnHello` | `boolean` | `true` | Sends `"all"` after each connection. Set it to `false` if your app must draw something else first. |
-
-| Member | Description |
-|---|---|
-| `Capture` | The component that contains the page. Areas without content are white. |
-| `requestPush(area)` | Sends a rectangle in the viewer's pixels, or `"all"`. `null` does nothing. |
-| `idle()` | Waits until no push is in progress. |
-
-- The mirror sends one push at a time. It merges the requests that come during
-  a push.
-- If the link drops, the mirror keeps the area for the next push.
-- `pushOnHello` needs a link with `hellos()`, such as a `TabletLink`. With a
-  plain `Link`, call `requestPush("all")` after each connection.
-- The mirror does not send pixels outside its `region`. Your app can draw
-  there. To draw after the mirror, first wait for `idle()`.
-- When `orientation` or `region` changes, the mirror drops its open requests.
-  Call `requestPush("all")` again.
-
-#### `createTabletInput(options)`
-
-| Option | Type | Default | Description |
-|---|---|---|---|
-| `link` | `TabletLink` or `Link` | required | The link to the tablet. |
-| `width`, `height` | `number` | required | The portrait size of the tablet. |
-| `orientation` | `Orientation`, or a function | `"portrait"` | The orientation of the page. |
-| `targets` | `Target[]`, or a function | required | The buttons, in the viewer's pixels. |
-| `slop` | `number` | 24 | The distance around a target at which a finger still taps it. The pen has no slop. |
-| `onTap` | `(id) => void` | required | Gets the `id` of each target with a tap. |
-
-| Member | Description |
-|---|---|
-| `clear()` | Removes all strokes. Returns the area to push, or `null`. |
-| `finished()`, `live()`, `hover()` | The signals of [`createTabletInk`](#createtabletink). |
-
-- The function calls `setInk` for you, also when the targets or the orientation
-  change. The server does not draw ink on the targets.
-- When the component unmounts, the link keeps the last ink area.
-
-#### `createTabletInk()`
-
-| Member | Description |
-|---|---|
-| `push(samples)` | Adds the samples that are ink. |
-| `clear()` | Removes all strokes. Returns the area to push, or `null`. |
-| `finished()` | A signal with the completed chunks. |
-| `live()` | A signal with the chunk in progress, or `null`. |
-| `hover()` | A signal with the hover position, or `null`. |
-
-#### `<Strokes chunks live? hover? />`
-
-Draws the chunks in the same style as the server. If your app has its own store
-for strokes, you can use this component without `createTabletInk`.
-
-#### Gray shaders
-
-| Function | Description |
-|---|---|
-| `grayShader(source, layout?)` | Adds a `main()` to your `grayAt` function. The layout is `"packed"` (the default, for the tablet) or `"plain"` (for a preview). |
-| `graySize(rect, layout?)` | Returns the size of the texture for `rect`. |
-| `grayParams(rect)` | Returns the params that the shader needs for `rect`. It sets `uGrayOrigin`. |
-| `sendGrayTexture(link, texture, rect, waveform?)` | Sends a packed texture. Resolves to the same values as `sendImage`. |
-
-A packed texture has four gray pixels in each texel. Its data is thus the image
-data, and JavaScript does not have to convert the pixels.
+| [`remlink/link`](docs/api/link.md) | Connect to the tablet. |
+| [`remlink/protocol`](docs/api/protocol.md) | Sample types, constants, gray conversion and frame codecs. |
+| [`remlink/gray-zlib`](docs/api/gray-zlib.md) | Make image data. |
+| [`remlink/pixels`](docs/api/pixels.md) | Fit a page to the size of the screen. |
+| [`remlink/strokes`](docs/api/strokes.md) | Make lines from pen samples. |
+| [`remlink/touch`](docs/api/touch.md) | Remove the hand from the touch input. |
+| [`remlink/targets`](docs/api/targets.md) | Find taps on buttons. |
+| [`remlink/rect`](docs/api/rect.md) | Calculate with rectangles. |
+| [`remlink/orientation`](docs/api/orientation.md) | Convert between portrait and landscape. |
+| [`remlink/testing`](docs/api/testing.md) | Test without a tablet. |
+| [`remlink/solidrt`](docs/api/solidrt.md) | Use remlink in a SolidRT app. |
+
+[docs/protocol.md](docs/protocol.md) describes the protocol between the computer
+and the server.
 
 ## Server
 
@@ -967,15 +606,21 @@ and `device/src/EpaperMode.cpp`.
 | `device/` | The server (C++17 and Qt 6) and its scripts. |
 | `device/tools/client.ts` | The test client. |
 | `device/probe/` | The probe for the screen modes. |
+| `docs/api/` | The API reference. A script writes it from the comments in `src/`. |
+| `tools/api-docs/` | The script for the API reference. |
 | `docs/protocol.md` | The protocol between the computer and the server. |
 
 ```sh
-bun test                # test the library
+bun test                # test the library and the README examples
 bun run check           # check the types of the library
 bun run test:solidrt    # test the SolidRT module, on the GPU
 bun run check:solidrt   # check the types of the SolidRT module
+bun run docs:api        # write docs/api/ again
 ```
 
+- If you change a public function, type or comment, run `bun run docs:api`. Do
+  not edit `docs/api/` by hand. The script fails if a public name has no
+  comment.
 - If you change the protocol, change `docs/protocol.md`, `src/protocol.ts` and
   `device/src/protocol.h` together.
 - Use only TypeScript that a runtime can strip. Do not use enums, namespaces or
@@ -1011,3 +656,7 @@ The package downloads the server of the last release. If you change the server,
 
 A `vX.Y.Z` tag starts a GitHub workflow. The workflow builds the server and
 publishes it as a GitHub Release.
+
+## License
+
+[MIT](LICENSE)

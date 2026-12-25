@@ -1,3 +1,8 @@
+/**
+ * Finds the taps on the buttons of a page.
+ * @module
+ */
+
 // The tablet's input routed to a page's targets (its buttons): pen samples
 // split into ink and taps, finger touches into taps. The step between
 // PalmFilter (remlink/touch) and StrokeBuilder (remlink/strokes) for a page
@@ -16,22 +21,25 @@
 import type { PenSample, TouchSample } from "./protocol.ts"
 import { clip, grow, inRect, subtract, type Rect } from "./rect.ts"
 
+/** A button: a rectangle with an id. */
 export type Target<Id extends string> = { id: Id; rect: Rect }
 
-/** The first target under a point, or null. */
+/** Returns the `id` of the first target at a point, or `null`. */
 export function hitTarget<Id extends string>(targets: Target<Id>[], x: number, y: number): Id | null {
   return targets.find(t => inRect(t.rect, x, y))?.id ?? null
 }
 
 /**
- * The ink area of a width x height screen with these targets on it: the
- * screen without them, for Link.setInk. Each target is grown by `margin`
- * and snapped out to whole pixels first. The server tests a pen-down at its
- * position rounded to the nearest pixel, PenRouter at the exact one: the
- * default margin of 1 keeps every pen-down that taps a target out of the
- * ink area. (One in the margin is ink to the router that the server does not
- * draw, which the page's own painting of its strokes shows.) No targets:
- * the whole screen; targets covering it all: [], no ink.
+ * Returns the screen without the targets, as rectangles for `setInk`. The
+ * server then draws no ink on the targets. If there are no targets, the result
+ * is the full screen. If the targets cover the full screen, the result is an
+ * empty list, which means no ink.
+ *
+ * The function first makes each target larger by `margin` and rounds it
+ * outward to whole pixels. The margin is necessary because the server rounds
+ * the pen position to a whole pixel, and `PenRouter` does not. With a margin
+ * of 1, a tap on a target never leaves ink. A stroke that starts in the margin
+ * is ink for the router, but the server does not draw it.
  */
 export function inkAreaWithout(targets: Target<string>[], width: number, height: number, margin = 1): Rect[] {
   let holes = targets.flatMap(t => clip(grow(t.rect, margin), width, height) ?? [])
@@ -40,20 +48,24 @@ export function inkAreaWithout(targets: Target<string>[], width: number, height:
 
 type State<Id> = { kind: "ink" } | { kind: "ignore" } | { kind: "tap"; id: Id; x: number; y: number }
 
+/** The result of {@link PenRouter.push}. */
 export type Routed<Id> = {
-  /** The samples that are ink or hover, for a StrokeBuilder. */
+  /** The ink and hover samples. Give them to `StrokeBuilder`. */
   ink: PenSample[]
-  /** The targets tapped, in order. */
+  /** The targets with a tap, in order. */
   taps: Id[]
   /**
-   * Pen-downs on a target that did not tap: lifted elsewhere, or cancelled.
-   * Where the server inks the target, it has drawn a mark there that the
-   * page should paint over.
+   * The number of strokes that started on a target but were not taps. The pen
+   * lifted at a different position, or the stroke was cancelled. If the server
+   * draws ink on that target, paint over the mark.
    */
   cancelled: number
 }
 
-/** Pen samples in, ink and taps out. `targets` is read at every pen-down and lift, so it may change. */
+/**
+ * Divides the pen samples into ink and taps. It calls `targets` at each
+ * pen-down and each lift, so the targets can change.
+ */
 export class PenRouter<Id extends string> {
   private state: State<Id> | null = null
 
@@ -63,6 +75,7 @@ export class PenRouter<Id extends string> {
     this.targets = targets
   }
 
+  /** Takes the next pen samples. Returns the ink and the taps. */
   push(samples: PenSample[]): Routed<Id> {
     let out: Routed<Id> = { ink: [], taps: [], cancelled: 0 }
     for (let s of samples) {
@@ -90,20 +103,24 @@ export class PenRouter<Id extends string> {
     return out
   }
 
+  /** Forgets the current input. */
   reset() {
     this.state = null
   }
 }
 
 /**
- * Finger taps on the targets: a contact taps the target it went down on
- * when it lifts, if that target is still under the lift sample (where the
- * finger left the glass); touch never inks. On lift, not on the down: the
- * hand that holds the pen can land before the pen comes in range, and
- * PalmFilter only ends it, `cancelled`, once the pen does; by then a press
- * on the down would have fired. A `cancelled` end is never a tap. Feed it
- * the fingers only: what PalmFilter returns from both pen and touch
- * batches. `targets` is read at every down and lift, so it may change.
+ * Finds the taps of fingers on the targets. A tap must start and end on the
+ * same target. Fingers never make ink.
+ *
+ * The router reports a tap at the lift, not at the start. The reason is that
+ * the hand can touch the screen before the pen is near it. `PalmFilter`
+ * cancels that contact only when the pen comes. A cancelled contact is not a
+ * tap.
+ *
+ * Give it only the samples that `PalmFilter` returns, from its `pen` method
+ * and from its `touch` method. It calls `targets` at the start and at the lift
+ * of each contact, so the targets can change.
  */
 export class TouchRouter<Id extends string> {
   /** The contacts down, by id: the target each went down on, or null. */
@@ -115,7 +132,7 @@ export class TouchRouter<Id extends string> {
     this.targets = targets
   }
 
-  /** Touch samples in, the targets tapped out, in order. */
+  /** Takes the next touch samples. Returns the targets with a tap, in order. */
   push(samples: TouchSample[]): Id[] {
     let taps: Id[] = []
     for (let s of samples) {
@@ -130,6 +147,7 @@ export class TouchRouter<Id extends string> {
     return taps
   }
 
+  /** Forgets the current input. */
   reset() {
     this.contacts.clear()
   }

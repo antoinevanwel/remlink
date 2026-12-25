@@ -15,11 +15,13 @@ import type { PenSample, Rect } from "../protocol.ts"
 import { union } from "../rect.ts"
 import { ERASER_WIDTH, inkBox, StrokeBuilder, type Chunk, type Hover } from "../strokes.ts"
 
+/** The strokes that {@link createTabletInk} keeps. */
 export type TabletInk = ReturnType<typeof createTabletInk>
 
 /**
- * The strokes of the pen samples pushed to it. Call it in a component body;
- * push() and clear() are for link callbacks and event handlers.
+ * Keeps the pen strokes, so that you can draw them on your own page. Call it
+ * in a component body. Call `push()` and `clear()` from link callbacks and
+ * event handlers.
  */
 export function createTabletInk() {
   let builder = new StrokeBuilder()
@@ -31,7 +33,10 @@ export function createTabletInk() {
   // segment starts there, also after a clear.
   let last: Rect | null = null
 
-  /** Takes the samples that are ink: PenRouter's `ink`, or all of them on a page without targets. */
+  /**
+   * Adds the samples that are ink. Use the `ink` of `PenRouter`, or all
+   * samples if the page has no targets.
+   */
   function push(samples: PenSample[]) {
     if (!samples.length) return
     for (let s of samples) {
@@ -48,9 +53,9 @@ export function createTabletInk() {
   }
 
   /**
-   * Forgets every stroke, and returns the area the server's ink may have
-   * changed since the last clear, for the mirror's requestPush: null when
-   * there is none. A stroke in progress goes on from its next sample.
+   * Removes all strokes. Returns the area that the server's ink can have
+   * changed since the last clear, for `requestPush`. Returns `null` when there
+   * is no such area. A stroke in progress continues from its next sample.
    */
   function clear(): Rect | null {
     let area = touched
@@ -64,22 +69,25 @@ export function createTabletInk() {
   return {
     push,
     clear,
-    /** The strokes so far, in drawing order, but for the chunk still being drawn. */
+    /** A signal with the completed chunks, in drawing order. */
     finished,
-    /** The chunk being drawn, or null. */
+    /** A signal with the chunk in progress, or `null`. */
     live,
-    /** Where the pen hovers, or null. */
+    /** A signal with the hover position of the pen, or `null`. */
     hover,
   }
 }
 
 /**
- * Pen strokes drawn as the server draws them: black, the eraser's white,
- * round caps. The tablet's copy gets the finished `chunks` alone, since the
- * server draws the stroke in progress there; a window gives it `live`, and
- * `hover` for a ring where the pen is. It renders d-* elements, so it goes
- * under any parent whose pixels are the samples'. What comes after it lies
- * over the ink: the page's buttons, which the server's ink is kept off.
+ * Draws the chunks in the same style as the server: black ink, a white eraser
+ * and round line ends.
+ *
+ * In the capture for the tablet, give it only `chunks`, because the server
+ * draws the stroke in progress. In a window, also give it `live`, and `hover`
+ * to show a ring at the pen position.
+ *
+ * It renders `d-*` elements. Its parent must use the same pixels as the
+ * samples. Put the buttons after it, so that they are above the ink.
  */
 export function Strokes(props: { chunks: Chunk[]; live?: Chunk | null; hover?: Hover | null }) {
   return (

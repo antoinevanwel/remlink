@@ -10,29 +10,35 @@ import { createSignal, onSettled } from "solid-js"
 import { command, which } from "flux:subprocess"
 import { createLink, type LinkOptions, type LinkStatus, type ServerProcess, type Spawn, type SpawnTarget } from "../link.ts"
 
-/** Starts the session with the `ssh` on PATH: the real tablet. */
+/** Starts a session on the tablet with the `ssh` on the PATH. */
 export function spawnSsh(target: SpawnTarget): ServerProcess {
   let ssh = which("ssh")
   if (!ssh) throw new Error("ssh not found on PATH")
   return command(ssh, target.sshArgs).spawn()
 }
 
+/** The options of {@link createTabletLink}. */
 export type TabletLinkOptions = Omit<LinkOptions, "spawn"> & {
-  /** Starts a session. Default: spawnSsh; in tests, remlink/testing's fakeServer().spawn. */
+  /**
+   * Starts a session. The default is {@link spawnSsh}. In tests, use the
+   * `spawn` of `fakeServer()`.
+   */
   spawn?: Spawn
 }
 
+/** The link that {@link createTabletLink} makes. */
 export type TabletLink = ReturnType<typeof createTabletLink>
 
 /**
- * remlink's Link (remlink/link), but with `status` a signal, `isConnected`
- * reading it, and `hellos`, the number of HELLOs so far. A HELLO is a
- * fresh server, which starts on a blank screen: a mirror (mirror.tsx)
- * pushes its page again there, and an effect on `hellos()` is where the app
- * sends what else it draws. An effect on it runs after the flush that
- * brought the "connected" status with it, so `isConnected()` holds there.
- * `hosts` is an accessor, read at every (re)connect; a fixed list is
- * `() => list`.
+ * Makes a link for a SolidRT app. It is the `Link` of `remlink/link`, but
+ * `status`, `isConnected` and `hellos` are signals.
+ *
+ * The screen is blank after each connection. A mirror then sends its page
+ * again. If your app draws something else, send it in an effect on `hellos()`.
+ * In that effect, `isConnected()` is already `true`.
+ *
+ * The link reads `hosts` at each connection. For a fixed list, use `() =>
+ * list`.
  */
 export function createTabletLink(options: TabletLinkOptions) {
   let link = createLink({ ...options, spawn: options.spawn ?? spawnSsh })
@@ -43,8 +49,11 @@ export function createTabletLink(options: TabletLinkOptions) {
   onSettled(() => () => link.dispose())
   return {
     ...link,
+    /** A signal with the current status. */
     status,
+    /** Tells if the state is `connected`. It reads the `status` signal. */
     isConnected: () => status().state === "connected",
+    /** A signal with the number of connections. The mirror uses it to send the page again. */
     hellos,
   }
 }

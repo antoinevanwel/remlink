@@ -1,3 +1,9 @@
+/**
+ * Converts between the tablet's portrait pixels and the pixels of the viewer.
+ * In all functions, `width` and `height` are the portrait size of the tablet.
+ * @module
+ */
+
 // The screen as the viewer holds the tablet, and the map between it and the
 // tablet's own pixels. remlink speaks the tablet's portrait pixels (HELLO's
 // width x height): IMAGE rects and data go out in them, pen and touch samples
@@ -13,41 +19,46 @@ import type { PenSample, Rect, TouchSample } from "./protocol.ts"
 /** How the viewer holds the tablet. */
 export type Orientation = "portrait" | "landscape"
 
-/** The screen as the viewer holds it, from the tablet's own size (HELLO's width x height). */
+/** Returns the size of the screen for the viewer. */
 export function viewerSize(o: Orientation, width: number, height: number): { width: number; height: number } {
   return o === "landscape" ? { width: height, height: width } : { width, height }
 }
 
 /**
- * A position in tablet pixels -> the viewer's. Positions are continuous, as
- * samples are: (0, 0) is a corner of the screen, not the middle of a pixel,
- * so a pixel's center maps to the center of the pixel it lands on.
- * `width` x `height` is the tablet's own size.
+ * Converts a position from the tablet's pixels to the viewer's pixels.
+ *
+ * A position is a point, not the index of a pixel. (0, 0) is a corner of the
+ * screen, not the center of a pixel. Thus the center of a pixel becomes the
+ * center of the new pixel.
  */
 export function toViewer(o: Orientation, x: number, y: number, width: number, height: number): [number, number] {
   return o === "landscape" ? [height - y, x] : [x, y]
 }
 
-/** A position in the viewer's pixels -> the tablet's; undoes toViewer. */
+/**
+ * Converts a position from the viewer's pixels to the tablet's pixels. It is
+ * the opposite of {@link toViewer}.
+ */
 export function toTablet(o: Orientation, x: number, y: number, width: number, height: number): [number, number] {
   return o === "landscape" ? [y, height - x] : [x, y]
 }
 
-/** A rect in tablet pixels -> the rect it covers in the viewer's. */
+/** Converts a rectangle from the tablet's pixels to the viewer's pixels. */
 export function rectToViewer(o: Orientation, r: Rect, width: number, height: number): Rect {
   return o === "landscape" ? { x: height - (r.y + r.h), y: r.x, w: r.h, h: r.w } : { ...r }
 }
 
-/** A rect in the viewer's pixels -> the rect it covers in the tablet's, e.g. for an IMAGE or setInk. */
+/**
+ * Converts a rectangle from the viewer's pixels to the tablet's pixels, for
+ * example for `sendImage` or `setInk`.
+ */
 export function rectToTablet(o: Orientation, r: Rect, width: number, height: number): Rect {
   return o === "landscape" ? { x: r.y, y: height - (r.x + r.w), w: r.h, h: r.w } : { ...r }
 }
 
 /**
- * A pen sample in the viewer's space: x and y mapped, and the tilt turned
- * with them, (tiltX, tiltY) given the same quarter turn as a step of the
- * pen, so it bears on the viewer's axes as it did on the tablet's. Every
- * other field is kept.
+ * Converts a pen sample from the tablet's pixels to the viewer's pixels. It
+ * turns the tilt with the position. The other fields do not change.
  */
 export function penToViewer(o: Orientation, s: PenSample, width: number, height: number): PenSample {
   if (o === "portrait") return { ...s }
@@ -56,7 +67,10 @@ export function penToViewer(o: Orientation, s: PenSample, width: number, height:
   return { ...s, x, y, tiltX: -s.tiltY || 0, tiltY: s.tiltX }
 }
 
-/** A touch sample in the viewer's space: x and y mapped, every other field kept. */
+/**
+ * Converts a touch sample from the tablet's pixels to the viewer's pixels. The
+ * other fields do not change.
+ */
 export function touchToViewer(o: Orientation, s: TouchSample, width: number, height: number): TouchSample {
   let [x, y] = toViewer(o, s.x, s.y, width, height)
   return { ...s, x, y }

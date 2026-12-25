@@ -1,3 +1,8 @@
+/**
+ * Makes lines from pen samples, with the same width as the server's ink.
+ * @module
+ */
+
 // Turns pen samples into drawable ink.
 //
 // A stroke is split into chunks of constant width: a polyline is drawn at one
@@ -7,59 +12,76 @@
 
 import type { PenSample, Rect } from "./protocol.ts"
 
+/** A part of a stroke that has one width. A stroke can have many chunks, because the width changes with the pressure. */
 export type Chunk = {
-  /** Flat [x0, y0, x1, y1, ...] in screen pixels of the device. */
+  /**
+   * The points of the line, as a flat list `[x0, y0, x1, y1, ...]`. They are
+   * in the pixels of the samples.
+   */
   points: number[]
+  /** The width of the line, in pixels. */
   width: number
   eraser: boolean
 }
 
+/** The position of a pen that is near the screen but not on it. */
 export type Hover = { x: number; y: number; eraser: boolean }
 
+/** The result of {@link StrokeBuilder.push}. */
 export type PenUpdate = {
-  /** Chunks completed by this batch, in drawing order. */
+  /** The chunks that this batch completed, in drawing order. */
   finished: Chunk[]
-  /** The chunk still being drawn (a fresh copy), or null when the pen is up. */
+  /**
+   * The chunk in progress, or `null` when the pen is not on the screen. It is
+   * a new copy each time.
+   */
   live: Chunk | null
-  /** Where the pen hovers (in range, not touching), or null. */
+  /** The hover position of the pen, or `null` when the pen is on the screen or not near it. */
   hover: Hover | null
 }
 
-/** The eraser's width, in pixels: the server's kEraserWidth (device/src/InkCanvas.h). */
+/**
+ * The width of the eraser, in pixels. It is the same as `kEraserWidth` in
+ * `device/src/InkCanvas.h`.
+ */
 export const ERASER_WIDTH = 24
 
 /**
- * The server's own ink (kInkMinWidth + kInkPressureWidth * pressure in
- * device/src/InkCanvas.h), to the whole pixel: 2 to 6.
+ * Returns the width of the server's ink in whole pixels, 2 to 6. The server
+ * calculates it from `kInkMinWidth` and `kInkPressureWidth` in
+ * `device/src/InkCanvas.h`.
  */
 export function inkWidth(pressure: number): number {
   return Math.round(1.5 + 4.5 * pressure)
 }
 
 /**
- * How far from a pen sample the server's ink can change the screen, in
- * pixels: half its widest stroke, the eraser's, which has round caps. Every
- * pixel the server paints, black ink or the eraser's white, lies in the
- * bounding box of two consecutive samples grown by this much on each side
- * and rounded outward to whole pixels, so repainting those boxes (or the
- * stroke's whole bounding box, grown the same way) covers it. Rounding
- * outward matters: a painted pixel can reach up to half a pixel further.
+ * The maximum distance from a pen sample to its ink, in pixels. It is half the
+ * width of the eraser, which makes the widest stroke.
+ *
+ * To find the area of a line between two samples, take the smallest rectangle
+ * around the samples. Make it larger by this distance on each side. Then round
+ * it outward to whole pixels. You must round outward, because the ink can go
+ * up to half a pixel further.
  */
 export const MAX_INK_REACH = ERASER_WIDTH / 2
 
 /**
- * The box around a pen sample that the server's ink can change. The union of
- * two consecutive samples' boxes covers the segment between them, so a
- * stroke's dirty area is the union over its touching samples; snap it out
- * to whole pixels (clip in remlink/rect) before repainting it.
+ * Returns the area that the server's ink can change around a pen sample.
+ *
+ * To find the area of a stroke, use `union` on the boxes of all its samples
+ * that touch the screen. Then use `clip` from `remlink/rect` to round the area
+ * to whole pixels.
  */
 export function inkBox(x: number, y: number): Rect {
   return { x: x - MAX_INK_REACH, y: y - MAX_INK_REACH, w: 2 * MAX_INK_REACH, h: 2 * MAX_INK_REACH }
 }
 
+/** Makes chunks from pen samples. */
 export class StrokeBuilder {
   private current: Chunk | null = null
 
+  /** Takes the next samples. Returns what changed. */
   push(samples: PenSample[]): PenUpdate {
     let finished: Chunk[] = []
     let hover: Hover | null = null
@@ -94,6 +116,7 @@ export class StrokeBuilder {
     return { finished, live, hover }
   }
 
+  /** Forgets the current stroke. */
   reset() {
     this.current = null
   }

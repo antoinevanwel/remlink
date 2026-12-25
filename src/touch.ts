@@ -1,3 +1,8 @@
+/**
+ * Removes the hand from the touch input.
+ * @module
+ */
+
 // Tells fingers from the hand that holds the pen.
 //
 // The touchscreen reports a resting palm like any finger. What gives it away
@@ -13,9 +18,10 @@
 
 import type { PenSample, TouchSample } from "./protocol.ts"
 
-/** How long after the pen leaves the hover area a new contact still is the resting palm. */
+/** The time after the pen goes away in which a new contact is the hand, in ms. */
 export const PALM_MS = 500
 
+/** Takes all pen and touch samples. Returns only the samples of the fingers. */
 export class PalmFilter {
   /** The contacts down: a finger's last sample, or null for a palm. */
   private contacts = new Map<number, TouchSample | null>()
@@ -29,9 +35,8 @@ export class PalmFilter {
   }
 
   /**
-   * The pen's samples: its range is the palm signal. Returns a last sample,
-   * `cancelled`, for every finger contact the pen's arrival shows to be the
-   * hand: it was never a touch.
+   * Takes pen samples. The hand is near when the pen is near. Returns a last
+   * sample with `cancelled` set for each contact that is the hand.
    */
   pen(samples: PenSample[]): TouchSample[] {
     let out: TouchSample[] = []
@@ -49,7 +54,7 @@ export class PalmFilter {
     return out
   }
 
-  /** The touchscreen's samples in, those of the fingers out, unchanged. */
+  /** Takes touch samples. Returns the samples of the fingers, without changes. */
   touch(samples: TouchSample[]): TouchSample[] {
     let out: TouchSample[] = []
     for (let s of samples) {
@@ -68,7 +73,7 @@ export class PalmFilter {
     return out
   }
 
-  /** Forgets the contacts and the pen, without a word about them. */
+  /** Forgets all contacts and the pen. It does not report the end of the contacts. */
   reset() {
     this.contacts.clear()
     this.penInRange = false

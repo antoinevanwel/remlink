@@ -1,20 +1,28 @@
+/**
+ * Calculates with rectangles.
+ * @module
+ */
+
 // Rectangles of the tablet's screen, in its pixels (Rect of remlink/protocol).
 
 import type { Rect } from "./protocol.ts"
 
 export type { Rect }
 
-/** Whether the point is in `r` (its right and bottom edges excluded). */
+/** Tells if the point is in `r`. The right and bottom edges are not part of `r`. */
 export function inRect(r: Rect, x: number, y: number): boolean {
   return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
 
-/** Whether `r` lies wholly within `outer`, edges included: a rect is within itself. */
+/** Tells if `r` is fully in `outer`. The edges can touch, so a rectangle is within itself. */
 export function within(r: Rect, outer: Rect): boolean {
   return r.x >= outer.x && r.y >= outer.y && r.x + r.w <= outer.x + outer.w && r.y + r.h <= outer.y + outer.h
 }
 
-/** The bounding box of both; null stands for nothing, so `union(dirty, r)` accumulates. */
+/**
+ * Returns the smallest rectangle around `a` and `b`. `null` is an empty area.
+ * Thus you can collect areas with `dirty = union(dirty, r)`.
+ */
 export function union(a: Rect | null, b: Rect | null): Rect | null {
   if (!a) return b
   if (!b) return a
@@ -23,14 +31,15 @@ export function union(a: Rect | null, b: Rect | null): Rect | null {
   return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }
 }
 
-/** `r` grown by `by` on every side. */
+/** Returns `r`, larger by `by` pixels on each side. */
 export function grow(r: Rect, by: number): Rect {
   return { x: r.x - by, y: r.y - by, w: r.w + 2 * by, h: r.h + 2 * by }
 }
 
 /**
- * `r` snapped out to whole pixels and clipped to a width x height screen,
- * ready for an IMAGE; null when nothing of it is on the screen.
+ * Returns the part of `r` that is on a `width` x `height` screen. It rounds
+ * outward to whole pixels, so you can use the result for an image. Returns
+ * `null` when no part of `r` is on the screen.
  */
 export function clip(r: Rect, width: number, height: number): Rect | null {
   let x0 = Math.max(0, Math.floor(r.x))
@@ -41,11 +50,13 @@ export function clip(r: Rect, width: number, height: number): Rect | null {
 }
 
 /**
- * `r` without the `holes`, as rectangles that do not overlap, top to bottom;
- * [] when nothing is left. `r` is cut into horizontal bands at the holes'
- * top and bottom edges, each band into pieces between the holes it crosses,
- * and a piece is merged into the one above it when they have the same left
- * and right edges, so a page of buttons gives a few rectangles.
+ * Returns `r` without the `holes`. The result is a list of rectangles that do
+ * not overlap, from top to bottom. The list is empty when nothing is left.
+ *
+ * The function cuts `r` into horizontal bands at the top and bottom edges of
+ * the holes. It cuts each band into pieces between the holes. Then it merges
+ * pieces that have the same left and right edges. Thus a page with buttons
+ * gives only a few rectangles.
  */
 export function subtract(r: Rect, holes: Rect[]): Rect[] {
   let top = r.y, bottom = r.y + r.h

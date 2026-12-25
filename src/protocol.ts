@@ -1,14 +1,21 @@
+/**
+ * The sample types, the constants, the gray conversion and the frame codecs.
+ * Most apps do not use the codecs, because `createLink` uses them.
+ * @module
+ */
+
 // The remlink wire protocol (docs/protocol.md is the spec; keep
 // device/src/protocol.h in step): the PC's encoders and FrameDecoder, and
 // for tests and fakes the server's side, its encoders and HostFrameDecoder.
 // Uses Uint8Array, DataView, TextEncoder and TextDecoder.
 
 /**
- * What HELLO's `proto` says of a server built from these sources: 2 added
- * TOUCH, 3 the rectangles of SET_INK.
+ * The protocol version of these sources. Version 2 added TOUCH. Version 3
+ * added the rectangles of SET_INK.
  */
 export const PROTOCOL_VERSION = 3
 
+/** The type byte of each frame. */
 export const FRAME = {
   HELLO: 0x01,
   PEN: 0x02,
@@ -21,9 +28,13 @@ export const FRAME = {
   PING: 0x85,
 } as const
 
+/** The maximum length of a frame, in bytes. */
 export const MAX_FRAME = 16 << 20
+/** The number of position steps in a pixel, in PEN and TOUCH frames. */
 export const SUBPIXEL = 16
+/** The maximum pressure in a PEN frame. */
 export const MAX_PRESSURE = 4095
+/** The maximum pressure in a TOUCH frame. */
 export const MAX_TOUCH_PRESSURE = 255
 
 /** The flags byte of a PEN sample; a TOUCH sample has TOUCHING alone. */
@@ -31,77 +42,109 @@ const FLAG = { TOUCHING: 1, ERASER: 2, IN_RANGE: 4, SIDE_BUTTON: 8 } as const
 const PEN_SAMPLE_BYTES = 16
 const TOUCH_SAMPLE_BYTES = 12
 
+/** How the data of an IMAGE is compressed: not at all, or with zlib. */
 export const ENCODING = { RAW: 0, ZLIB: 1 } as const
+/** A value of {@link ENCODING}. */
 export type Encoding = (typeof ENCODING)[keyof typeof ENCODING]
 
 /**
- * How an IMAGE's rect (or a CLEAR's screen) is refreshed. AUTO: the default
- * grays refresh. The others put the rect in that fast black/white screen
- * mode while images keep coming (video, animation), and back to grays about
- * a second after the last one, which clears the ghosting they leave.
+ * How the tablet refreshes the area of an IMAGE, or the screen of a CLEAR.
+ *
+ * `AUTO` refreshes in grays. It is the default. The other values use a fast
+ * mode that shows only black and white, for video or animation. About 1 s
+ * after the last image, the area goes back to grays. This also removes the
+ * ghost images of the fast mode.
  */
 export const WAVEFORM = { AUTO: 0, ANIMATION: 1, MONO: 2, PEN: 3 } as const
+/** A value of {@link WAVEFORM}. */
 export type Waveform = (typeof WAVEFORM)[keyof typeof WAVEFORM]
 
 /** A rectangle of the screen, in screen pixels. */
 export type Rect = { x: number; y: number; w: number; h: number }
 
+/** The first frame of a server. Touch input needs `proto` 2 or later. Ink rectangles need `proto` 3 or later. */
 export type Hello = {
   type: "hello"
+  /** The protocol version of the server. */
   proto: number
+  /** The width of the screen, in pixels. */
   width: number
+  /** The height of the screen, in pixels. */
   height: number
+  /** The firmware version of the tablet. */
   firmware: string
+  /** The version of the server. */
   server: string
 }
 
-/** One pen report. x/y in screen pixels (fractional), pressure 0..1. */
+/** One report of the pen. */
 export type PenSample = {
+  /** Time in ms from the start of the server. */
   t: number
+  /** Position in screen pixels, with fractions. */
   x: number
+  /** Position in screen pixels, with fractions. */
   y: number
+  /** 0 to 1. */
   pressure: number
+  /** -9000 to 9000. */
   tiltX: number
+  /** -9000 to 9000. */
   tiltY: number
+  /** The hover distance, 0 to 255. */
   distance: number
+  /** The pen is on the screen. */
   touching: boolean
+  /** The eraser end is in use. */
   eraser: boolean
+  /** The pen is on or near the screen. */
   inRange: boolean
+  /** The side button is pressed. */
   sideButton: boolean
   /**
-   * Set on the sample the link adds when it drops with the pen on or over
-   * the screen: the stroke ended, but the pen did not lift (so it is not a
-   * tap). Never set by the server.
+   * The stroke ended without a lift, because the link dropped or disconnected.
+   * It is not a tap. The link sets this field, not the server.
    */
   cancelled?: true
 }
 
 /**
- * One report of one contact on the touchscreen, a finger or a resting palm.
- * A contact is a run of samples with the same `id` and `touching` set, ended
- * by one with `touching` cleared.
+ * One report of one contact on the touchscreen: a finger, or a hand that rests
+ * on the screen. All samples of a contact have the same `id`. In the last
+ * sample, `touching` is `false`.
  */
 export type TouchSample = {
-  /** ms since the server started: the clock of PenSample.t. */
+  /** Time in ms from the start of the server. It is the same clock as in {@link PenSample}. */
   t: number
-  /** Tells contacts that are down together apart; free for a new contact once its own has lifted. */
+  /**
+   * Identifies the contact while it is down. After the lift, a new contact can
+   * get the same `id`.
+   */
   id: number
-  /** Screen pixels (fractional); in the last sample, where the finger lifted. */
+  /**
+   * Position in screen pixels, with fractions. In the last sample, it is the
+   * position of the lift.
+   */
   x: number
   y: number
-  /** 0..1; 0 in the last sample. */
+  /** 0 to 1. It is 0 in the last sample. */
   pressure: number
-  /** The contact's longer axis, 0..255 in the touchscreen's own units; 0 in the last sample. */
+  /**
+   * The longer axis of the contact, 0 to 255, in units of the touchscreen. It
+   * is 0 in the last sample.
+   */
   size: number
+  /** `false` in the last sample of a contact. */
   touching: boolean
   /**
-   * Set on a last sample that is not a lift: the contact ended some other
-   * way (the link dropped; out of a PalmFilter, it proved to be the hand),
-   * so it is not a tap. Never set by the server.
+   * The contact ended without a lift, so it is not a tap. The link dropped or
+   * disconnected, or `PalmFilter` found that the contact is the hand. The
+   * server never sets this field.
    */
   cancelled?: true
 }
 
+/** A frame from the server to the computer, as {@link FrameDecoder} reads it. */
 export type DeviceFrame =
   | Hello
   | { type: "pen"; samples: PenSample[] }
@@ -109,7 +152,7 @@ export type DeviceFrame =
   | { type: "ack"; seq: number }
   | { type: "unknown"; code: number }
 
-/** A frame from the PC to the server, as HostFrameDecoder reads it. */
+/** A frame from the computer to the server, as {@link HostFrameDecoder} reads it. */
 export type HostFrame =
   | { type: "image"; seq: number; rect: Rect; encoding: Encoding; waveform: Waveform; data: Uint8Array }
   | { type: "clear"; waveform: Waveform }
@@ -132,6 +175,7 @@ class FrameReader<F> {
     this.parse = parse
   }
 
+  /** Takes the next bytes. Returns the frames that are complete. */
   push(chunk: Uint8Array): F[] {
     this.append(chunk)
     let frames: F[] = []
@@ -162,7 +206,7 @@ class FrameReader<F> {
   }
 }
 
-/** Accumulates stdout chunks from the server and yields complete frames. */
+/** Reads the frames that the server writes to its stdout. */
 export class FrameDecoder extends FrameReader<DeviceFrame> {
   constructor() {
     super(parseDeviceFrame)
@@ -170,8 +214,8 @@ export class FrameDecoder extends FrameReader<DeviceFrame> {
 }
 
 /**
- * Accumulates what the PC writes to the server's stdin and yields complete
- * frames: the server's side of the protocol, for tests and fakes.
+ * Reads the frames that the computer writes to the stdin of the server. Use it
+ * for tests and fake servers.
  */
 export class HostFrameDecoder extends FrameReader<HostFrame> {
   constructor() {
@@ -297,9 +341,9 @@ function frame(type: number, payloadLen: number): { bytes: Uint8Array; view: Dat
 }
 
 /**
- * An IMAGE frame: `data` is w*h bytes of 8-bit gray (0 black, 255 white),
- * already encoded as `encoding` says (zlib: the output of
- * CompressionStream("deflate")).
+ * Makes an IMAGE frame. `data` is 8-bit gray, one byte for each pixel: 0 is
+ * black, 255 is white. Compress `data` first, as `encoding` tells. For zlib,
+ * use the output of `CompressionStream("deflate")`.
  */
 export function encodeImage(
   seq: number,
@@ -320,6 +364,7 @@ export function encodeImage(
   return bytes
 }
 
+/** Makes a CLEAR frame, which makes the screen white. */
 export function encodeClear(waveform: Waveform = WAVEFORM.AUTO): Uint8Array {
   let f = frame(FRAME.CLEAR, 1)
   f.bytes[f.payload] = waveform
@@ -327,10 +372,13 @@ export function encodeClear(waveform: Waveform = WAVEFORM.AUTO): Uint8Array {
 }
 
 /**
- * Where the server draws the pen's ink itself: nowhere (`on` false), the
- * whole screen, or with `area` only strokes that start in one of its
- * rectangles, as far as they stay in them. A server before proto 3 ignores
- * the rectangles.
+ * Makes a SET_INK frame, which sets where the server draws the ink. If `on` is
+ * `false`, the server draws no ink. If `on` is `true` and `area` is empty, it
+ * draws on the full screen.
+ *
+ * With rectangles in `area`, the server draws only the strokes that start in a
+ * rectangle, and only the parts that stay in the rectangles. A server with a
+ * `proto` before 3 ignores the rectangles.
  */
 export function encodeSetInk(on: boolean, area: Rect[] = []): Uint8Array {
   // Without rectangles, the frame of every protocol version.
@@ -347,17 +395,19 @@ export function encodeSetInk(on: boolean, area: Rect[] = []): Uint8Array {
   return f.bytes
 }
 
+/** Makes a BYE frame, which tells the server to quit. */
 export function encodeBye(): Uint8Array {
   return frame(FRAME.BYE, 0).bytes
 }
 
+/** Makes a PING frame, which tells the server that the link is up. */
 export function encodePing(): Uint8Array {
   return frame(FRAME.PING, 0).bytes
 }
 
 /**
- * Premultiplied RGBA8 (the usual layout of a GPU readback) to 8-bit gray:
- * Rec. 601 luma, composited over white.
+ * Converts premultiplied RGBA (8 bits for each channel) to 8-bit gray, on a
+ * white background. It uses the Rec. 601 luma.
  */
 export function rgbaToGray(rgba: Uint8Array, width: number, height: number): Uint8Array<ArrayBuffer> {
   let out = new Uint8Array(width * height)
@@ -369,10 +419,11 @@ export function rgbaToGray(rgba: Uint8Array, width: number, height: number): Uin
 }
 
 /**
- * The bytes of `r` out of a one-byte-per-pixel image `width` pixels wide
- * (e.g. a full screen of gray): an IMAGE's data for that rect. `r` must lie
- * within the image (clip in remlink/rect). A full-width rect is returned
- * without a copy, as a view into `gray`.
+ * Gets the bytes of `r` from a gray image that is `width` pixels wide. The
+ * result is the data of an IMAGE for that rectangle.
+ *
+ * `r` must be fully in the image. Use `clip` from `remlink/rect` first. If `r`
+ * has the full width, the result is a view into `gray`, not a copy.
  */
 export function cropGray<B extends ArrayBufferLike>(gray: Uint8Array<B>, width: number, r: Rect): Uint8Array<B> | Uint8Array<ArrayBuffer> {
   if (r.x === 0 && r.w === width) return gray.subarray(r.y * width, (r.y + r.h) * width)
@@ -385,9 +436,8 @@ export function cropGray<B extends ArrayBufferLike>(gray: Uint8Array<B>, width: 
 }
 
 /**
- * Rotates a one-byte-per-pixel image a quarter turn counterclockwise: a
- * width x height image becomes height x width. It undoes the landscape
- * view's clockwise turn, bringing a captured landscape page back into the
+ * Turns a gray image a quarter turn counterclockwise. A `width` x `height`
+ * image becomes `height` x `width`. Use it to turn a landscape page to the
  * tablet's portrait pixels.
  */
 export function rotateGrayCounterClockwise(gray: Uint8Array, width: number, height: number): Uint8Array<ArrayBuffer> {
@@ -403,7 +453,7 @@ export function rotateGrayCounterClockwise(gray: Uint8Array, width: number, heig
 // The server's side: the frames device/src/Wire.cpp writes, for tests and
 // fakes (FrameDecoder reads them back).
 
-/** A HELLO frame, the server's greeting. */
+/** Makes a HELLO frame, the first frame of a server. */
 export function encodeHello(hello: Omit<Hello, "type">): Uint8Array {
   let firmware = textEncoder.encode(hello.firmware)
   let server = textEncoder.encode(hello.server)
@@ -420,7 +470,7 @@ export function encodeHello(hello: Omit<Hello, "type">): Uint8Array {
   return bytes
 }
 
-/** A PEN frame. Positions are rounded to the wire's 1/16 pixel, pressure to its 4096 steps. */
+/** Makes a PEN frame. It rounds positions to 1/16 pixel and pressure to 4096 steps. */
 export function encodePen(samples: PenSample[]): Uint8Array {
   let { bytes, view, payload } = frame(FRAME.PEN, 2 + samples.length * PEN_SAMPLE_BYTES)
   view.setUint16(payload, samples.length, true)
@@ -439,7 +489,7 @@ export function encodePen(samples: PenSample[]): Uint8Array {
   return bytes
 }
 
-/** A TOUCH frame. Positions are rounded to the wire's 1/16 pixel, pressure to its 256 steps. */
+/** Makes a TOUCH frame. It rounds positions to 1/16 pixel and pressure to 256 steps. */
 export function encodeTouch(samples: TouchSample[]): Uint8Array {
   let { bytes, view, payload } = frame(FRAME.TOUCH, 2 + samples.length * TOUCH_SAMPLE_BYTES)
   view.setUint16(payload, samples.length, true)
@@ -456,7 +506,7 @@ export function encodeTouch(samples: TouchSample[]): Uint8Array {
   return bytes
 }
 
-/** An ACK frame: the IMAGE with this `seq` has been drawn. */
+/** Makes an ACK frame: the server has drawn the IMAGE with this `seq`. */
 export function encodeAck(seq: number): Uint8Array {
   let f = frame(FRAME.ACK, 4)
   f.view.setUint32(f.payload, seq, true)

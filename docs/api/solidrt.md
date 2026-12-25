@@ -1,0 +1,545 @@
+# remlink/solidrt
+
+Connects a SolidRT app to the tablet. Call the `create...` functions in a
+component body. They stop when the component unmounts.
+
+## Functions
+
+### grayShader()
+
+```ts
+function grayShader(source: string, layout?: GrayLayout): string;
+```
+
+Makes a fragment shader for `createShaderTexture`. The texture then holds a
+rectangle of the tablet's screen, in gray.
+
+`source` must contain your uniforms and the function `float grayAt(ivec2
+p)`. The function returns the gray at pixel `p` of the tablet's screen, in
+the tablet's own pixels. Do not write a `main()` or a `#version` line in
+`source`.
+
+The shader declares `uniform vec2 uGrayOrigin` before `source`. It is the
+top left corner of the rectangle, and `grayAt` can use it. For example, `p -
+ivec2(uGrayOrigin)` is the pixel in the rectangle.
+
+Set the size of the texture with `graySize(rect, layout)`, and its params
+with `grayParams(rect)`. When the rectangle changes, set the two again with
+`setTargetSize` and `setTargetParams`.
+
+For a packed texture, a width that is a multiple of 4 is faster. With a
+different width, each row ends with unused pixels, and `sendGrayTexture`
+must copy all rows to remove them.
+
+#### Parameters
+
+| Parameter | Type | Default value |
+| ------ | ------ | ------ |
+| `source` | `string` | - |
+| `layout?` | [`GrayLayout`](#graylayout) | `"packed"` |
+
+#### Returns
+
+`string`
+
+***
+
+### graySize()
+
+```ts
+function graySize(rect: Rect, layout?: GrayLayout): {
+  width: number;
+  height: number;
+};
+```
+
+Returns the size of the texture for `rect`. A packed texture is `ceil(w /
+4)` x `h` texels. A plain texture is `w` x `h` texels.
+
+#### Parameters
+
+| Parameter | Type | Default value |
+| ------ | ------ | ------ |
+| `rect` | [`Rect`](protocol.md#rect) | - |
+| `layout?` | [`GrayLayout`](#graylayout) | `"packed"` |
+
+#### Returns
+
+```ts
+{
+  width: number;
+  height: number;
+}
+```
+
+| Name | Type |
+| ------ | ------ |
+| `width` | `number` |
+| `height` | `number` |
+
+***
+
+### grayParams()
+
+```ts
+function grayParams(rect: Rect): {
+  uGrayOrigin: [number, number];
+};
+```
+
+Returns the params that the shader of [grayShader](#grayshader) needs for `rect`:
+its top left corner on the tablet's screen.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `rect` | [`Rect`](protocol.md#rect) |
+
+#### Returns
+
+```ts
+{
+  uGrayOrigin: [number, number];
+}
+```
+
+| Name | Type |
+| ------ | ------ |
+| `uGrayOrigin` | \[`number`, `number`\] |
+
+***
+
+### sendGrayTexture()
+
+```ts
+function sendGrayTexture(
+   link: Pick<Link, "sendImage">, 
+   texture: TextureId, 
+   rect: Rect, 
+   waveform?: Waveform
+): Promise<boolean>;
+```
+
+Sends a packed gray texture to `rect` on the tablet's screen. The texture
+must contain only the pixels of `rect`. The function reads the texture
+without a wait in the frame, compresses the data and sends it with
+`waveform`.
+
+Resolves to `true` when the tablet has drawn the image. Resolves to `false`
+when there is no link or when the link drops. In that case, send the area
+again later. Rejects when the size of the texture is not `graySize(rect)`,
+or when the texture cannot be read.
+
+#### Parameters
+
+| Parameter | Type | Default value |
+| ------ | ------ | ------ |
+| `link` | `Pick`\<[`Link`](link.md#link), `"sendImage"`\> | - |
+| `texture` | `TextureId` | - |
+| `rect` | [`Rect`](protocol.md#rect) | - |
+| `waveform?` | [`Waveform`](protocol.md#waveform-1) | `WAVEFORM.AUTO` |
+
+#### Returns
+
+`Promise`\<`boolean`\>
+
+***
+
+### createTabletInk()
+
+```ts
+function createTabletInk(): {
+  push: (samples: PenSample[]) => void;
+  clear: () => Rect | null;
+  finished: SourceAccessor<Chunk[]>;
+  live: SourceAccessor<Chunk | null>;
+  hover: SourceAccessor<Hover | null>;
+};
+```
+
+Keeps the pen strokes, so that you can draw them on your own page. Call it
+in a component body. Call `push()` and `clear()` from link callbacks and
+event handlers.
+
+#### Returns
+
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `push()` | (`samples`: [`PenSample`](protocol.md#pensample)[]) => `void` | Adds the samples that are ink. Use the `ink` of `PenRouter`, or all samples if the page has no targets. |
+| `clear()` | () => [`Rect`](protocol.md#rect) \| `null` | Removes all strokes. Returns the area that the server's ink can have changed since the last clear, for `requestPush`. Returns `null` when there is no such area. A stroke in progress continues from its next sample. |
+| `finished` | `SourceAccessor`\<[`Chunk`](strokes.md#chunk)[]\> | A signal with the completed chunks, in drawing order. |
+| `live` | `SourceAccessor`\<[`Chunk`](strokes.md#chunk) \| `null`\> | A signal with the chunk in progress, or `null`. |
+| `hover` | `SourceAccessor`\<[`Hover`](strokes.md#hover) \| `null`\> | A signal with the hover position of the pen, or `null`. |
+
+***
+
+### Strokes()
+
+```ts
+function Strokes(props: {
+  chunks: Chunk[];
+  live?: Chunk | null;
+  hover?: Hover | null;
+}): Element;
+```
+
+Draws the chunks in the same style as the server: black ink, a white eraser
+and round line ends.
+
+In the capture for the tablet, give it only `chunks`, because the server
+draws the stroke in progress. In a window, also give it `live`, and `hover`
+to show a ring at the pen position.
+
+It renders `d-*` elements. Its parent must use the same pixels as the
+samples. Put the buttons after it, so that they are above the ink.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `props` | \{ `chunks`: [`Chunk`](strokes.md#chunk)[]; `live?`: [`Chunk`](strokes.md#chunk) \| `null`; `hover?`: [`Hover`](strokes.md#hover) \| `null`; \} |
+| `props.chunks` | [`Chunk`](strokes.md#chunk)[] |
+| `props.live?` | [`Chunk`](strokes.md#chunk) \| `null` |
+| `props.hover?` | [`Hover`](strokes.md#hover) \| `null` |
+
+#### Returns
+
+`Element`
+
+***
+
+### createTabletInput()
+
+```ts
+function createTabletInput<Id extends string>(options: TabletInputOptions<Id>): {
+  finished: SourceAccessor<Chunk[]>;
+  live: SourceAccessor<Chunk | null>;
+  hover: SourceAccessor<Hover | null>;
+  clear: () => Rect | null;
+};
+```
+
+Connects the pen and the fingers to a page with ink and buttons. It calls
+`setInk` itself, so the server does not draw ink on the targets. When the
+component unmounts, the link keeps the last ink area.
+
+#### Type Parameters
+
+| Type Parameter |
+| ------ |
+| <a id="type-parameter-id-1"></a> `Id` *extends* `string` |
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | [`TabletInputOptions`](#tabletinputoptions)\<`Id`\> |
+
+#### Returns
+
+| Name | Type | Default value | Description |
+| ------ | ------ | ------ | ------ |
+| `finished` | `SourceAccessor`\<[`Chunk`](strokes.md#chunk)[]\> | `ink.finished` | A signal with the completed chunks. Give it to `Strokes`, for the tablet and for a window. |
+| `live` | `SourceAccessor`\<[`Chunk`](strokes.md#chunk) \| `null`\> | `ink.live` | A signal with the chunk in progress, or `null`. Give it to `Strokes` in a window only. |
+| `hover` | `SourceAccessor`\<[`Hover`](strokes.md#hover) \| `null`\> | `ink.hover` | A signal with the hover position of the pen, or `null`. Give it to `Strokes` in a window only. |
+| `clear()` | () => [`Rect`](protocol.md#rect) \| `null` | `ink.clear` | Removes all strokes. Returns the area to push to the tablet with `requestPush`, or `null` when there was no ink. A stroke in progress stays ink, as on the server, also when it then crosses a target. Removes all strokes. Returns the area that the server's ink can have changed since the last clear, for `requestPush`. Returns `null` when there is no such area. A stroke in progress continues from its next sample. |
+
+***
+
+### spawnSsh()
+
+```ts
+function spawnSsh(target: SpawnTarget): ServerProcess;
+```
+
+Starts a session on the tablet with the `ssh` on the PATH.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `target` | [`SpawnTarget`](link.md#spawntarget) |
+
+#### Returns
+
+[`ServerProcess`](link.md#serverprocess)
+
+***
+
+### createTabletLink()
+
+```ts
+function createTabletLink(options: TabletLinkOptions): {
+  onStatus(fn: (status: LinkStatus) => void): () => boolean;
+  onPen(fn: (samples: PenSample[]) => void): () => boolean;
+  onTouch(fn: (samples: TouchSample[]) => void): () => boolean;
+  onHello(fn: (hello: Hello) => void): () => boolean;
+  connect(): void;
+  disconnect(): void;
+  dispose(): void;
+  setInk(area: InkArea): void;
+  clear(waveform: Waveform): Promise<boolean>;
+  sendImage: (rect: Rect, data: Uint8Array, encoding: Encoding, waveform: Waveform) => Promise<boolean>;
+  sendPage: (zlibGray: Uint8Array, width: number, height: number, waveform: Waveform) => Promise<boolean>;
+  status: SourceAccessor<LinkStatus>;
+  isConnected: () => boolean;
+  hellos: SourceAccessor<number>;
+};
+```
+
+Makes a link for a SolidRT app. It is the `Link` of `remlink/link`, but
+`status`, `isConnected` and `hellos` are signals.
+
+The screen is blank after each connection. A mirror then sends its page
+again. If your app draws something else, send it in an effect on `hellos()`.
+In that effect, `isConnected()` is already `true`.
+
+The link reads `hosts` at each connection. For a fixed list, use `() =>
+list`.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | [`TabletLinkOptions`](#tabletlinkoptions) |
+
+#### Returns
+
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `onStatus()` | (`fn`: (`status`: [`LinkStatus`](link.md#linkstatus)) => `void`) => () => `boolean` | Calls `fn` with each new status. |
+| `onPen()` | (`fn`: (`samples`: [`PenSample`](protocol.md#pensample)[]) => `void`) => () => `boolean` | Calls `fn` with each batch of pen samples. If the link drops or you call `disconnect()` while the pen is on or near the screen, `fn` gets one more sample. That sample has `cancelled` set, and `touching` and `inRange` are `false`. Thus each stroke has an end. |
+| `onTouch()` | (`fn`: (`samples`: [`TouchSample`](protocol.md#touchsample)[]) => `void`) => () => `boolean` | Calls `fn` with each batch of touch samples. A hand that rests on the screen also gives samples. Use `PalmFilter` to remove them. If the link drops or you call `disconnect()` while a contact is down, the contact gets a last sample with `cancelled` set. The finger did not lift, so this is not a tap. |
+| `onHello()` | (`fn`: (`hello`: [`Hello`](protocol.md#hello)) => `void`) => () => `boolean` | Calls `fn` after each connection. The screen is then blank, so send the page here. |
+| `connect()` | () => `void` | Connects. If the link drops, it connects again until you stop it. |
+| `disconnect()` | () => `void` | Tells the server to quit. The tablet's own UI comes back. If `ssh` does not stop, the link kills it. |
+| `dispose()` | () => `void` | Kills the session immediately. It does not tell the server to quit first. Use it for teardown. |
+| `setInk()` | (`area`: [`InkArea`](link.md#inkarea)) => `void` | Sets where the server draws the ink: on the full screen (`true`, the default), nowhere (`false`), or only in a list of rectangles. With rectangles, the server draws a stroke only if it starts in a rectangle. It draws only the parts that stay in the rectangles. `onPen` always gets all samples. You can call this at any time. The link keeps the setting and sends it to each server. A server with a `proto` before 3 does not know rectangles, and draws on the full screen. |
+| `clear()` | (`waveform?`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | Makes the screen white. Resolves to `true` when the command is sent, because the server does not acknowledge it. Resolves to `false` when there is no link. |
+| `sendImage()` | (`rect`: [`Rect`](protocol.md#rect), `data`: `Uint8Array`, `encoding`: [`Encoding`](protocol.md#encoding-1), `waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | Sends an image to `rect`. Only that rectangle changes. `data` is 8-bit gray, one byte for each pixel: 0 is black, 255 is white. `encoding` tells how `data` is compressed. Resolves to `true` when the tablet has drawn the image. Resolves to `false` when there is no link or when the link drops first. In that case, send the area again later. The tablet can have drawn the image also when the result is `false`, because the answer can get lost. The promise never rejects. |
+| `sendPage()` | (`zlibGray`: `Uint8Array`, `width`: `number`, `height`: `number`, `waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | Sends an image to the full screen. `zlibGray` is gray, compressed with zlib. Resolves to the same values as `sendImage`. |
+| `status` | `SourceAccessor`\<[`LinkStatus`](link.md#linkstatus)\> | A signal with the current status. |
+| `isConnected()` | () => `boolean` | Tells if the state is `connected`. It reads the `status` signal. |
+| `hellos` | `SourceAccessor`\<`number`\> | A signal with the number of connections. The mirror uses it to send the page again. |
+
+***
+
+### createTabletMirror()
+
+```ts
+function createTabletMirror(options: TabletMirrorOptions): {
+  requestPush: (area: Rect | "all" | null) => void;
+  idle: () => Promise<void>;
+  Capture: (props: {
+     children: Element;
+  }) => Element;
+};
+```
+
+Shows a part of the component tree on the tablet. Put that part in `<mirror.Capture>`.
+When it changes, call `requestPush` with the area that changed.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | [`TabletMirrorOptions`](#tabletmirroroptions) |
+
+#### Returns
+
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `requestPush()` | (`area`: [`Rect`](protocol.md#rect) \| `"all"` \| `null`) => `void` | Sends an area to the tablet: a rectangle in the viewer's pixels, or "all". If the link drops, the mirror keeps the area for the next push. When the orientation or the region changes, push "all" again. |
+| `idle()` | () => `Promise`\<`void`\> | Waits until no push is in progress. Use it to draw after the mirror. |
+| `Capture()` | (`props`: \{ `children`: `Element`; \}) => `Element` | The component that contains the page. Mount it one time, below a parent with layout such as `<view>`. Areas without content are white. |
+
+## References
+
+### USB\_HOST
+
+Re-exports [USB_HOST](link.md#usb_host)
+
+***
+
+### InkArea
+
+Re-exports [InkArea](link.md#inkarea)
+
+***
+
+### Link
+
+Re-exports [Link](link.md#link)
+
+***
+
+### LinkOptions
+
+Re-exports [LinkOptions](link.md#linkoptions)
+
+***
+
+### LinkStatus
+
+Re-exports [LinkStatus](link.md#linkstatus)
+
+***
+
+### ServerProcess
+
+Re-exports [ServerProcess](link.md#serverprocess)
+
+***
+
+### Spawn
+
+Re-exports [Spawn](link.md#spawn)
+
+***
+
+### SpawnTarget
+
+Re-exports [SpawnTarget](link.md#spawntarget)
+
+## Type Aliases
+
+### GrayLayout
+
+```ts
+type GrayLayout = "packed" | "plain";
+```
+
+How a texture holds the gray pixels.
+
+`"packed"` has four gray pixels in each texel, for [sendGrayTexture](#sendgraytexture).
+`"plain"` has one gray pixel in each texel, for display.
+
+***
+
+### TabletInk
+
+```ts
+type TabletInk = ReturnType<typeof createTabletInk>;
+```
+
+The strokes that [createTabletInk](#createtabletink) keeps.
+
+***
+
+### TabletInputOptions
+
+```ts
+type TabletInputOptions<Id extends string> = {
+  link: Pick<Link, "setInk" | "onHello" | "onPen" | "onTouch">;
+  width: number;
+  height: number;
+  orientation?:   | Orientation
+     | (() => Orientation);
+  targets:   | Target<Id>[]
+     | (() => Target<Id>[]);
+  slop?: number;
+  onTap: (id: Id) => void;
+};
+```
+
+The options of [createTabletInput](#createtabletinput).
+
+#### Type Parameters
+
+| Type Parameter |
+| ------ |
+| <a id="type-parameter-id"></a> `Id` *extends* `string` |
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-link"></a> `link` | `Pick`\<[`Link`](link.md#link), `"setInk"` \| `"onHello"` \| `"onPen"` \| `"onTouch"`\> | The link that gives the input: a `TabletLink` or a plain `Link`. |
+| <a id="property-width"></a> `width` | `number` | The width of the tablet's screen in its own pixels. |
+| <a id="property-height"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
+| <a id="property-orientation"></a> `orientation?` | \| [`Orientation`](orientation.md#orientation) \| (() => [`Orientation`](orientation.md#orientation)) | How the viewer holds the tablet. Use the same value as for the mirror. The default is `"portrait"`. If you give a function, the input follows its signals. |
+| <a id="property-targets"></a> `targets` | \| [`Target`](targets.md#target)\<`Id`\>[] \| (() => [`Target`](targets.md#target)\<`Id`\>[]) | The buttons of the page, in the viewer's pixels. If you give a function, the input follows its signals. When the targets change, the ink area changes also. |
+| <a id="property-slop"></a> `slop?` | `number` | The distance around a target at which a finger still taps it, in pixels. The default is 24. A finger is less accurate than the pen, so the pen has no slop. If a finger is on one target and in the slop of a different target, it taps the target that it is on. |
+| <a id="property-ontap"></a> `onTap` | (`id`: `Id`) => `void` | Gets the `id` of each target that the pen or a finger taps. |
+
+***
+
+### TabletInput
+
+```ts
+type TabletInput = ReturnType<typeof createTabletInput>;
+```
+
+The input that [createTabletInput](#createtabletinput) makes.
+
+***
+
+### TabletLinkOptions
+
+```ts
+type TabletLinkOptions = Omit<LinkOptions, "spawn"> & {
+  spawn?: Spawn;
+};
+```
+
+The options of [createTabletLink](#createtabletlink).
+
+#### Type Declaration
+
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `spawn?` | [`Spawn`](link.md#spawn) | Starts a session. The default is [spawnSsh](#spawnssh). In tests, use the `spawn` of `fakeServer()`. |
+
+***
+
+### TabletLink
+
+```ts
+type TabletLink = ReturnType<typeof createTabletLink>;
+```
+
+The link that [createTabletLink](#createtabletlink) makes.
+
+***
+
+### TabletMirrorOptions
+
+```ts
+type TabletMirrorOptions = {
+  link: Pick<Link, "isConnected" | "sendImage"> & {
+     hellos?: () => number;
+  };
+  width: number;
+  height: number;
+  orientation?:   | Orientation
+     | (() => Orientation);
+  region?: Rect | (() => Rect);
+  waveform?: Waveform;
+  pushOnHello?: boolean;
+};
+```
+
+The options of [createTabletMirror](#createtabletmirror).
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-link-1"></a> `link` | `Pick`\<[`Link`](link.md#link), `"isConnected"` \| `"sendImage"`\> & \{ `hellos?`: () => `number`; \} | The link to the tablet: a `TabletLink` or a plain `Link`. A plain `Link` has no `hellos`, so the mirror does not see new connections. Your app must then push `"all"` after each connection. |
+| <a id="property-width-1"></a> `width` | `number` | The width of the tablet's screen in its own pixels. |
+| <a id="property-height-1"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
+| <a id="property-orientation-1"></a> `orientation?` | \| [`Orientation`](orientation.md#orientation) \| (() => [`Orientation`](orientation.md#orientation)) | How the viewer holds the tablet. The default is `"portrait"`. The page has the size `viewerSize(orientation, width, height)`, and `requestPush` takes rectangles in those pixels. If you give a function, the mirror follows its signals. When the orientation changes, push `"all"`. |
+| <a id="property-region"></a> `region?` | [`Rect`](protocol.md#rect) \| (() => [`Rect`](protocol.md#rect)) | The part of the screen that the mirror uses, in the viewer's pixels. The default is the full screen. The mirror does not send pixels outside the region. The page still has the size of the full screen, but only the part in the region is visible. If you give a function, the mirror follows its signals. When the region changes, push `"all"`. |
+| <a id="property-waveform"></a> `waveform?` | [`Waveform`](protocol.md#waveform-1) | How the tablet refreshes a push. The default is `WAVEFORM.AUTO`, in grays. `WAVEFORM.MONO` is fast, but shows only black and white. Use it for a page that has no grays. |
+| <a id="property-pushonhello"></a> `pushOnHello?` | `boolean` | Pushes `"all"` after each connection, and at the mount if the link is already up. The default is `true`. It needs a link with `hellos`. Set it to `false` if your app must draw something else first. |
+
+***
+
+### TabletMirror
+
+```ts
+type TabletMirror = ReturnType<typeof createTabletMirror>;
+```
+
+The mirror that [createTabletMirror](#createtabletmirror) makes.

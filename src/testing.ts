@@ -1,3 +1,8 @@
+/**
+ * Replaces the tablet in tests.
+ * @module
+ */
+
 // A fake tablet for tests: a Spawn that plays `ssh host run.sh` and the
 // server behind it, so an app can be tested against createLink with no
 // tablet attached. Each spawn is one session: it greets with HELLO, ACKs the
@@ -36,64 +41,103 @@ export {
   type HostFrame,
 } from "./protocol.ts"
 
+/** The options of {@link fakeServer}. */
 export type FakeServerOptions = {
-  /** What HELLO says. Default: the current proto, 1404x1872, firmware 3.29.1.0, server "fake". */
+  /**
+   * The fields of HELLO. The defaults are the current `proto`, 1404 x 1872,
+   * firmware 3.29.1.0 and server "fake".
+   */
   hello?: Partial<Omit<Hello, "type">>
-  /** Send HELLO as soon as the session starts (default); false waits for FakeSession.hello(). */
+  /**
+   * Sends HELLO at the start of a session. The default is `true`. If `false`,
+   * call `hello()` of the session.
+   */
   greet?: boolean
-  /** ACK every IMAGE as it arrives (default); false leaves it to FakeSession.ack(). */
+  /**
+   * Acknowledges each IMAGE immediately. The default is `true`. If `false`,
+   * call `ack()` of the session.
+   */
   ackImages?: boolean
-  /** Exit on BYE, as the server does (default); false keeps the session running. */
+  /**
+   * Ends the session at BYE, as the server does. The default is `true`. If
+   * `false`, the session continues.
+   */
   exitOnBye?: boolean
-  /** Whether `host` answers. An unreachable one fails as ssh does: a log line, exit 255. Default: all do. */
+  /**
+   * Tells if `host` answers. By default, all hosts answer. For a host that
+   * does not answer, the session writes a log line and exits with code 255, as
+   * `ssh` does.
+   */
   reachable?: (host: string) => boolean
-  /** Whether the server is installed. Without it run.sh is missing: a log line, exit 127. Default true. */
+  /**
+   * Tells if the server is installed. The default is `true`. If `false`, the
+   * session writes a log line and exits with code 127.
+   */
   installed?: boolean
   /**
-   * The clock of the samples' `t` (ms; a session counts from its start).
-   * Default Date.now: wall time under bun test, and app time under the
-   * SolidRT test harness, which moves the date with its frames but keeps
-   * performance.now() at 0. A sample given its own `t` keeps it.
+   * The clock for the time `t` of the samples, in ms. Each session counts from
+   * its start. The default is `Date.now`. In `bun test`, that is the real
+   * time. In the SolidRT test harness, it is the time of the app. If you give
+   * a sample its own `t`, the sample keeps it.
    */
   clock?: () => number
 }
 
-/** A pen sample to send: unset fields default to a pen hovering at 0,0, pressure 1 if touching. */
+/**
+ * A pen sample to send. You can omit fields. By default, the pen hovers at 0,
+ * 0. If `touching` is `true`, the default pressure is 1.
+ */
 export type PenInput = Partial<Omit<PenSample, "cancelled">>
-/** A touch sample to send: unset fields default to contact 0, down at 0,0. */
+/** A touch sample to send. You can omit fields. By default, it is contact 0, down at 0, 0. */
 export type TouchInput = Partial<Omit<TouchSample, "cancelled">>
 
+/** One session of a fake tablet. */
 export type FakeSession = {
-  /** What the link asked to start. */
+  /** What the link asked `spawn` to start. */
   target: SpawnTarget
+  /** The process that `spawn` returned to the link. */
   proc: ServerProcess
-  /** Every frame the PC has sent, in order. */
+  /** All frames from your app, in order. */
   received: HostFrame[]
-  /** The session has exited (or was never up: unreachable, not installed). */
+  /**
+   * Tells if the session ended. It is also `true` if the session did not
+   * start, because the host did not answer or the server is not installed.
+   */
   readonly ended: boolean
-  /** Why the fake ended the session itself: the PC sent bytes it could not decode. */
+  /** The error that ended the session, if your app sent data that is not correct. */
   readonly error: Error | undefined
-  /** Sends HELLO, with `fields` over the fake's own. */
+  /** Sends HELLO. `fields` replace the default fields. */
   hello(fields?: Partial<Omit<Hello, "type">>): void
+  /** Sends pen samples to your app. */
   pen(samples: PenInput[]): void
+  /** Sends touch samples to your app. */
   touch(samples: TouchInput[]): void
+  /** Acknowledges an image: the tablet has drawn it. */
   ack(seq: number): void
-  /** Writes raw bytes to the session's stdout. */
+  /** Writes bytes to the stdout of the session. */
   send(bytes: Uint8Array): void
-  /** Writes to the session's stderr, where ssh, run.sh and the server log. */
+  /**
+   * Writes text to the stderr of the session. `ssh`, the launcher and the
+   * server write their logs there.
+   */
   log(text: string): void
-  /** Ends the session; the default 255 is ssh giving up on the connection. */
+  /** Ends the session. The default code is 255, a lost connection. */
   exit(code?: number | null): void
-  /** Resolves once `predicate(received)` holds; rejects if the PC sends what the fake cannot decode. */
+  /**
+   * Resolves when `predicate(received)` is true. Rejects if your app sends
+   * data that is not correct.
+   */
   until(predicate: (received: HostFrame[]) => boolean): Promise<void>
-  /** Resolves once the PC has sent `n` frames in this session. */
+  /** Resolves when your app has sent `n` frames in this session. */
   waitForFrames(n: number): Promise<HostFrame[]>
 }
 
+/** A fake tablet. {@link fakeServer} makes it and shows its members. */
 export type FakeServer = ReturnType<typeof fakeServer>
 
 const DEFAULT_HELLO: Omit<Hello, "type"> = { proto: PROTOCOL_VERSION, width: 1404, height: 1872, firmware: "3.29.1.0", server: "fake" }
 
+/** Makes a fake tablet. Give its `spawn` to `createLink`. */
 export function fakeServer(options: FakeServerOptions = {}) {
   let sessions: FakeSession[] = []
   let spawned = new Set<() => void>()
@@ -222,21 +266,21 @@ export function fakeServer(options: FakeServerOptions = {}) {
   }
 
   return {
-    /** Pass this as LinkOptions.spawn. */
+    /** Starts a fake session. Give this function to `createLink`. */
     spawn: ((target: SpawnTarget) => {
       let s = start(target)
       sessions.push(s)
       for (let l of spawned) l()
       return s.proc
     }) satisfies Spawn,
-    /** Every session the link has started, in order: one per connection attempt. */
+    /** All sessions, in order. There is one for each connection attempt. */
     sessions,
-    /** The newest session, if it is still running. */
+    /** The newest session, or `undefined` if it does not run. */
     get session(): FakeSession | undefined {
       let s = sessions.at(-1)
       return s && !s.ended ? s : undefined
     },
-    /** Resolves with the `n`th session (1 = the first) once the link has started it. */
+    /** Resolves to session number `n` when the link has started it. The first session is 1. */
     waitForSession(n = 1): Promise<FakeSession> {
       if (sessions.length >= n) return Promise.resolve(sessions[n - 1])
       return new Promise(resolve => {
@@ -248,11 +292,11 @@ export function fakeServer(options: FakeServerOptions = {}) {
         spawned.add(check)
       })
     },
-    /** Sends pen samples on the newest running session. */
+    /** Sends pen samples in the newest session. */
     pen: (samples: PenInput[]) => live().pen(samples),
-    /** Sends touch samples on the newest running session. */
+    /** Sends touch samples in the newest session. */
     touch: (samples: TouchInput[]) => live().touch(samples),
-    /** Drops the newest running session, as a lost connection does. */
+    /** Ends the newest session, as a lost connection does. */
     drop: () => live().exit(255),
   }
 }

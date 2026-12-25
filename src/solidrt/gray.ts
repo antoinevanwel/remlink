@@ -16,26 +16,33 @@ import type { Link } from "../link.ts"
 import { cropGray, ENCODING, WAVEFORM, type Rect, type Waveform } from "../protocol.ts"
 
 /**
- * "packed": four gray pixels a texel, for sendGrayTexture. "plain": a
- * pixel a texel, the gray in r, g and b, opaque, for display.
+ * How a texture holds the gray pixels.
+ *
+ * `"packed"` has four gray pixels in each texel, for {@link sendGrayTexture}.
+ * `"plain"` has one gray pixel in each texel, for display.
  */
 export type GrayLayout = "packed" | "plain"
 
 /**
- * A fragment source for a shader texture (createShaderTexture) that holds
- * a rect of the tablet's screen in gray: `source` with a main() around it.
- * `source` declares its own uniforms and `float grayAt(ivec2 p)`, the gray
- * at pixel `p` of the tablet's screen (its own pixels, HELLO's width x
- * height); it has no main() and no #version line (the runtime adds the
- * header). The wrapper declares `uniform vec2 uGrayOrigin`, the rect's
- * top-left corner, ahead of it, so grayAt may read it too (`p -
- * ivec2(uGrayOrigin)` is the pixel within the rect). Size the texture with
- * graySize(rect, layout) and set grayParams(rect) on it, at creation and
- * whenever the rect changes (setTargetSize, setTargetParams).
+ * Makes a fragment shader for `createShaderTexture`. The texture then holds a
+ * rectangle of the tablet's screen, in gray.
  *
- * Packed, a rect whose width is not a multiple of 4 ends each row in a
- * texel with pixels past the rect; sendGrayTexture drops them, but it must
- * copy every row to do so, which a width that is a multiple of 4 saves.
+ * `source` must contain your uniforms and the function `float grayAt(ivec2
+ * p)`. The function returns the gray at pixel `p` of the tablet's screen, in
+ * the tablet's own pixels. Do not write a `main()` or a `#version` line in
+ * `source`.
+ *
+ * The shader declares `uniform vec2 uGrayOrigin` before `source`. It is the
+ * top left corner of the rectangle, and `grayAt` can use it. For example, `p -
+ * ivec2(uGrayOrigin)` is the pixel in the rectangle.
+ *
+ * Set the size of the texture with `graySize(rect, layout)`, and its params
+ * with `grayParams(rect)`. When the rectangle changes, set the two again with
+ * `setTargetSize` and `setTargetParams`.
+ *
+ * For a packed texture, a width that is a multiple of 4 is faster. With a
+ * different width, each row ends with unused pixels, and `sendGrayTexture`
+ * must copy all rows to remove them.
  */
 export function grayShader(source: string, layout: GrayLayout = "packed"): string {
   let main =
@@ -56,25 +63,32 @@ export function grayShader(source: string, layout: GrayLayout = "packed"): strin
   return `uniform vec2 uGrayOrigin;\n${source}\n${main}`
 }
 
-/** The size of the texture that holds `rect` in `layout`: ceil(w / 4) x h texels packed, w x h plain. */
+/**
+ * Returns the size of the texture for `rect`. A packed texture is `ceil(w /
+ * 4)` x `h` texels. A plain texture is `w` x `h` texels.
+ */
 export function graySize(rect: Rect, layout: GrayLayout = "packed"): { width: number; height: number } {
   return { width: layout === "packed" ? Math.ceil(rect.w / 4) : rect.w, height: rect.h }
 }
 
-/** The params grayShader's main() takes for `rect`: its origin on the tablet's screen. */
+/**
+ * Returns the params that the shader of {@link grayShader} needs for `rect`:
+ * its top left corner on the tablet's screen.
+ */
 export function grayParams(rect: Rect): { uGrayOrigin: [number, number] } {
   return { uGrayOrigin: [rect.x, rect.y] }
 }
 
 /**
- * Sends a packed gray texture to `rect` of the tablet's screen: reads it
- * back (readTextureAsync, so the frame does not wait on the GPU), drops a
- * row's padding if there is any, deflates it and sends it with
- * `waveform`. The texture holds the rect's pixels and nothing else, the
- * whole of it read and sent. Resolves as Link.sendImage does: true once
- * the tablet has drawn it, false if it will not be (no link, or it
- * dropped), so keep the rect dirty on false. Rejects when the texture's
- * size is not graySize(rect), or the readback fails.
+ * Sends a packed gray texture to `rect` on the tablet's screen. The texture
+ * must contain only the pixels of `rect`. The function reads the texture
+ * without a wait in the frame, compresses the data and sends it with
+ * `waveform`.
+ *
+ * Resolves to `true` when the tablet has drawn the image. Resolves to `false`
+ * when there is no link or when the link drops. In that case, send the area
+ * again later. Rejects when the size of the texture is not `graySize(rect)`,
+ * or when the texture cannot be read.
  */
 export async function sendGrayTexture(link: Pick<Link, "sendImage">, texture: TextureId, rect: Rect, waveform: Waveform = WAVEFORM.AUTO): Promise<boolean> {
   return link.sendImage(rect, await readGrayZlib(texture, rect), ENCODING.ZLIB, waveform)

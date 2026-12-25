@@ -1,3 +1,8 @@
+/**
+ * Connects to the tablet, gets the input and sends images.
+ * @module
+ */
+
 // The link to the tablet: one SSH session running the server
 // (device/run.sh), its stdout carrying pen and touch frames and its stdin
 // images (docs/protocol.md). Hosts are tried in order (e.g. USB first, then
@@ -24,63 +29,77 @@ import {
   type Waveform,
 } from "./protocol.ts"
 
-/** A running `ssh` child process, as the host runtime spawns it. */
+/** The `ssh` process of a session. */
 export interface ServerProcess {
+  /** Goes to the server: the frames of the computer. */
   stdin: WritableStream<Uint8Array>
+  /** Comes from the server: only frames. */
   stdout: ReadableStream<Uint8Array>
+  /** Comes from `ssh`, the launcher and the server: log lines. */
   stderr: ReadableStream<Uint8Array>
+  /** Stops the process immediately. */
   kill(): void
-  /** Resolves when the process exits. */
+  /** Resolves when the process stops. */
   status(): Promise<{ code: number | null; signal?: string | null }>
 }
 
-/** What a Spawn is asked to start: `command` run on `host`. */
+/** What {@link Spawn} must start: `command` on `host`. */
 export type SpawnTarget = {
-  /** The SSH destination, one of LinkOptions.hosts. */
+  /** The SSH destination. It is one of the `hosts` of the link. */
   host: string
-  /** The launcher on the tablet (LinkOptions.remoteCommand). */
+  /** The path of the launcher on the tablet. It is the `remoteCommand` of the link. */
   command: string
-  /** The arguments for `ssh` that do it: options, then `host`, then `command`. */
+  /** The arguments for `ssh`: the options, then `host`, then `command`. */
   sshArgs: string[]
 }
 
 /**
- * Starts a session on the tablet, usually `ssh ...target.sshArgs`. May
- * throw (e.g. ssh is not installed): the message becomes that host's error.
+ * Starts a session on the tablet, usually with `ssh ...target.sshArgs`. It can
+ * throw an error, for example when `ssh` is not installed. The link then uses
+ * the message as the error of that host.
  */
 export type Spawn = (target: SpawnTarget) => ServerProcess
 
+/** The status of a link. In the `error` state, the link tries again after 3 s. */
 export type LinkStatus =
   | { state: "idle" }
   | { state: "connecting"; host: string }
   | { state: "connected"; host: string; hello: Hello }
   | { state: "error"; message: string }
 
+/** The options of {@link createLink}. */
 export type LinkOptions = {
-  /** SSH destinations, tried in order on every (re)connect. */
+  /** Returns the SSH destinations. The link tries them in order at each connection. */
   hosts: () => string[]
+  /** Starts a session on the tablet. */
   spawn: Spawn
-  /** Where device/deploy.sh puts the launcher. */
+  /**
+   * The path of the launcher on the tablet. The default is {@link REMOTE_RUN},
+   * where `device/deploy.sh` puts it.
+   */
   remoteCommand?: string
-  /** The server's own log lines (its stderr, filtered). Default: console.log. */
+  /** Gets the log lines of the server. The default is `console.log`. */
   log?: (line: string) => void
   /**
-   * How the app's user installs the server, added to the error when the
-   * tablet has none (e.g. "run `myapp tablet-setup`").
+   * Tells your user how to install the server, for example "run `myapp
+   * tablet-setup`". The link adds it to the error when the tablet has no
+   * server.
    */
   installHint?: string
 }
 
 /**
- * Where the server draws the pen's ink itself: everywhere (true), nowhere
- * (false), or in these rectangles of the screen (see Link.setInk).
+ * Where the server draws the ink: on the full screen (`true`), nowhere
+ * (`false`), or only in these rectangles.
  */
 export type InkArea = boolean | Rect[]
 
+/** A link to the tablet. {@link createLink} makes it and shows its members. */
 export type Link = ReturnType<typeof createLink>
 
-/** The address a reMarkable always has over USB (its root user, when SSH keys are set up). */
+/** The USB address of each reMarkable, for the `root` user. */
 export const USB_HOST = "root@10.11.99.1"
+/** The path of the launcher on the tablet. It is the default of `remoteCommand`. */
 export const REMOTE_RUN = "/home/root/remlink/run.sh"
 // run.sh may wait for a previous session to restore the stock UI and for
 // that UI to settle before it can start the server: allow for it.
@@ -117,6 +136,10 @@ async function readLines(stream: ReadableStream<Uint8Array>, onLine: (line: stri
   if (rest) onLine(rest)
 }
 
+/**
+ * Makes a link to the tablet. The link does not connect until you call
+ * `connect()`. Each `on...` method returns a function that removes the listener.
+ */
 export function createLink(options: LinkOptions) {
   let remoteCommand = options.remoteCommand ?? REMOTE_RUN
   let log = options.log ?? ((line: string) => console.log(`[tablet] ${line}`))
@@ -257,13 +280,16 @@ export function createLink(options: LinkOptions) {
   }
 
   /**
-   * Replaces `rect` of the screen with `data` (w*h bytes of 8-bit gray, 0
-   * black, 255 white, encoded as `encoding` says), refreshing only that
-   * rectangle, with `waveform`. Resolves true once the tablet has drawn it,
-   * false if it will not be: there is no link, or it dropped first. A
-   * caller that tracks what the screen shows keeps the area dirty on false.
-   * (A drop can also lose the ACK of an image that was drawn, so false
-   * means "not known to be drawn".) It never rejects.
+   * Sends an image to `rect`. Only that rectangle changes.
+   *
+   * `data` is 8-bit gray, one byte for each pixel: 0 is black, 255 is white.
+   * `encoding` tells how `data` is compressed.
+   *
+   * Resolves to `true` when the tablet has drawn the image. Resolves to
+   * `false` when there is no link or when the link drops first. In that case,
+   * send the area again later. The tablet can have drawn the image also when
+   * the result is `false`, because the answer can get lost. The promise never
+   * rejects.
    */
   async function sendImage(rect: Rect, data: Uint8Array, encoding: Encoding, waveform: Waveform = WAVEFORM.AUTO): Promise<boolean> {
     let to = session
@@ -281,41 +307,53 @@ export function createLink(options: LinkOptions) {
   }
 
   return {
+    /** Returns the current status. */
     status: () => status,
+    /** Tells if the state is `connected`. */
     isConnected: () => status.state === "connected",
+    /** Calls `fn` with each new status. */
     onStatus(fn: (status: LinkStatus) => void) {
       statusListeners.add(fn)
       return () => statusListeners.delete(fn)
     },
     /**
-     * The pen. When the link drops or disconnect() is called with the pen on
-     * or over the screen, one more sample says it left (not touching, not in
-     * range, `cancelled`), so a stroke always ends.
+     * Calls `fn` with each batch of pen samples.
+     *
+     * If the link drops or you call `disconnect()` while the pen is on or near
+     * the screen, `fn` gets one more sample. That sample has `cancelled` set,
+     * and `touching` and `inRange` are `false`. Thus each stroke has an end.
      */
     onPen(fn: (samples: PenSample[]) => void) {
       penListeners.add(fn)
       return () => penListeners.delete(fn)
     },
     /**
-     * Fingers on the screen, and a palm resting on it while the pen writes
-     * (PalmFilter in remlink/touch tells them apart). A contact still down
-     * when the link drops, or at disconnect(), gets a last sample all the
-     * same, with `cancelled` set: it ended, but the finger did not lift.
+     * Calls `fn` with each batch of touch samples. A hand that rests on the
+     * screen also gives samples. Use `PalmFilter` to remove them.
+     *
+     * If the link drops or you call `disconnect()` while a contact is down,
+     * the contact gets a last sample with `cancelled` set. The finger did not
+     * lift, so this is not a tap.
      */
     onTouch(fn: (samples: TouchSample[]) => void) {
       touchListeners.add(fn)
       return () => touchListeners.delete(fn)
     },
+    /** Calls `fn` after each connection. The screen is then blank, so send the page here. */
     onHello(fn: (hello: Hello) => void) {
       helloListeners.add(fn)
       return () => helloListeners.delete(fn)
     },
+    /** Connects. If the link drops, it connects again until you stop it. */
     connect() {
       if (wanted) return
       wanted = true
       loop(++runId)
     },
-    /** Asks the server to quit (it restores the tablet's own UI), killing ssh if it lingers. */
+    /**
+     * Tells the server to quit. The tablet's own UI comes back. If `ssh` does
+     * not stop, the link kills it.
+     */
     disconnect() {
       wanted = false
       runId++
@@ -326,29 +364,35 @@ export function createLink(options: LinkOptions) {
       leaving.writer.write(encodeBye()).catch(() => {})
       setTimeout(() => leaving.proc.kill(), BYE_GRACE_MS)
     },
-    /** Stops at once, without the BYE handshake; for teardown. */
+    /**
+     * Kills the session immediately. It does not tell the server to quit
+     * first. Use it for teardown.
+     */
     dispose() {
       wanted = false
       runId++
       session?.proc.kill()
     },
     /**
-     * Where the server draws the pen's ink itself, for writing without lag:
-     * everywhere (true, how a server starts), nowhere (false: the PC alone
-     * paints), or in a list of rectangles. With rectangles, a stroke is
-     * drawn if it starts inside one, as far as it stays inside them; one
-     * that starts elsewhere, on a button of the page, leaves no mark. The
-     * pen is reported everywhere all the same. The link keeps the setting:
-     * call this at any time, and every server it connects to is told. A
-     * server before proto 3 takes rectangles for the whole screen.
+     * Sets where the server draws the ink: on the full screen (`true`, the
+     * default), nowhere (`false`), or only in a list of rectangles.
+     *
+     * With rectangles, the server draws a stroke only if it starts in a
+     * rectangle. It draws only the parts that stay in the rectangles. `onPen`
+     * always gets all samples.
+     *
+     * You can call this at any time. The link keeps the setting and sends it
+     * to each server. A server with a `proto` before 3 does not know
+     * rectangles, and draws on the full screen.
      */
     setInk(area: InkArea) {
       ink = Array.isArray(area) ? area.map(r => ({ ...r })) : area
       if (session && status.state === "connected") session.writer.write(inkFrame()).catch(() => {})
     },
     /**
-     * Fills the screen with white. Resolves true once the frame is on its
-     * way (the server does not ACK it), false when there is no link.
+     * Makes the screen white. Resolves to `true` when the command is sent,
+     * because the server does not acknowledge it. Resolves to `false` when
+     * there is no link.
      */
     async clear(waveform: Waveform = WAVEFORM.AUTO): Promise<boolean> {
       if (!session) return false
@@ -360,7 +404,10 @@ export function createLink(options: LinkOptions) {
       }
     },
     sendImage,
-    /** Sends a full-screen page (zlib gray); resolves as sendImage does. */
+    /**
+     * Sends an image to the full screen. `zlibGray` is gray, compressed with
+     * zlib. Resolves to the same values as `sendImage`.
+     */
     sendPage: (zlibGray: Uint8Array, width: number, height: number, waveform: Waveform = WAVEFORM.AUTO) =>
       sendImage({ x: 0, y: 0, w: width, h: height }, zlibGray, ENCODING.ZLIB, waveform),
   }

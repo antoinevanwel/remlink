@@ -18,32 +18,45 @@ import { inkAreaWithout, PenRouter, TouchRouter, type Target } from "../targets.
 import { PalmFilter } from "../touch.ts"
 import { createTabletInk } from "./ink.tsx"
 
+/** The options of {@link createTabletInput}. */
 export type TabletInputOptions<Id extends string> = {
-  /** Where the input comes from: a TabletLink, or any Link. */
+  /** The link that gives the input: a `TabletLink` or a plain `Link`. */
   link: Pick<Link, "setInk" | "onHello" | "onPen" | "onTouch">
-  /** The tablet's screen in its own pixels, HELLO's width x height. */
+  /** The width of the tablet's screen in its own pixels. */
   width: number
+  /** The height of the tablet's screen in its own pixels. */
   height: number
-  /** How the viewer holds the tablet (default "portrait"): the mirror's. A function is read reactively. */
+  /**
+   * How the viewer holds the tablet. Use the same value as for the mirror. The
+   * default is `"portrait"`. If you give a function, the input follows its
+   * signals.
+   */
   orientation?: Orientation | (() => Orientation)
   /**
-   * The page's buttons, in the viewer's pixels. A function is read
-   * reactively: when they change, the server is told to ink around the new
-   * ones.
+   * The buttons of the page, in the viewer's pixels. If you give a function,
+   * the input follows its signals. When the targets change, the ink area
+   * changes also.
    */
   targets: Target<Id>[] | (() => Target<Id>[])
   /**
-   * How far around a target a finger still taps it, in pixels (default 24):
-   * a finger is less precise than the pen, which has no slop. A finger on a
-   * target taps that one, also within another's slop.
+   * The distance around a target at which a finger still taps it, in pixels.
+   * The default is 24. A finger is less accurate than the pen, so the pen has
+   * no slop. If a finger is on one target and in the slop of a different
+   * target, it taps the target that it is on.
    */
   slop?: number
-  /** A target was tapped, by the pen or a finger. */
+  /** Gets the `id` of each target that the pen or a finger taps. */
   onTap: (id: Id) => void
 }
 
+/** The input that {@link createTabletInput} makes. */
 export type TabletInput = ReturnType<typeof createTabletInput>
 
+/**
+ * Connects the pen and the fingers to a page with ink and buttons. It calls
+ * `setInk` itself, so the server does not draw ink on the targets. When the
+ * component unmounts, the link keeps the last ink area.
+ */
 export function createTabletInput<Id extends string>(options: TabletInputOptions<Id>) {
   let { link, width, height } = options
   let slop = options.slop ?? 24
@@ -108,17 +121,22 @@ export function createTabletInput<Id extends string>(options: TabletInputOptions
   })
 
   return {
-    /** The strokes so far, but for the chunk still being drawn: for the tablet's Strokes. */
+    /**
+     * A signal with the completed chunks. Give it to `Strokes`, for the tablet
+     * and for a window.
+     */
     finished: ink.finished,
-    /** The chunk being drawn, or null: for a window's Strokes. */
+    /** A signal with the chunk in progress, or `null`. Give it to `Strokes` in a window only. */
     live: ink.live,
-    /** Where the pen hovers, or null: for a window's Strokes. */
+    /**
+     * A signal with the hover position of the pen, or `null`. Give it to
+     * `Strokes` in a window only.
+     */
     hover: ink.hover,
     /**
-     * Forgets every stroke, and returns the area to repaint on the tablet,
-     * for the mirror's requestPush: null when there was no ink. The pen's
-     * router is left alone: a stroke in progress goes on as ink, as it does
-     * on the server, also where it then crosses a target.
+     * Removes all strokes. Returns the area to push to the tablet with
+     * `requestPush`, or `null` when there was no ink. A stroke in progress
+     * stays ink, as on the server, also when it then crosses a target.
      */
     clear: ink.clear,
   }

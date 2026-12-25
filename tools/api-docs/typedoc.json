@@ -1,0 +1,71 @@
+{
+  "plugin": [
+    "typedoc-plugin-markdown"
+  ],
+  "tsconfig": "tsconfig.json",
+  "entryPoints": [
+    "../../src/link.ts",
+    "../../src/protocol.ts",
+    "../../src/gray-zlib.ts",
+    "../../src/pixels.ts",
+    "../../src/strokes.ts",
+    "../../src/touch.ts",
+    "../../src/targets.ts",
+    "../../src/rect.ts",
+    "../../src/orientation.ts",
+    "../../src/testing.ts",
+    "../../src/solidrt/index.ts"
+  ],
+  "out": "../../docs/api",
+  "name": "API reference",
+  "readme": "none",
+  "sort": [
+    "source-order"
+  ],
+  "sortEntryPoints": false,
+  "groupOrder": [
+    "Functions",
+    "Classes",
+    "Variables",
+    "*"
+  ],
+  "excludePrivate": true,
+  "disableSources": true,
+  "outputFileStrategy": "modules",
+  "pageTitleTemplates": {
+    "module": "remlink/{name}"
+  },
+  "hidePageHeader": true,
+  "hideBreadcrumbs": true,
+  "useCodeBlocks": true,
+  "expandObjects": true,
+  "expandParameters": true,
+  "indexFormat": "table",
+  "parametersFormat": "table",
+  "interfacePropertiesFormat": "table",
+  "classPropertiesFormat": "table",
+  "typeAliasPropertiesFormat": "table",
+  "propertyMembersFormat": "table",
+  "typeDeclarationFormat": "table",
+  "validation": {
+    "notDocumented": true,
+    "notExported": true,
+    "invalidLink": true
+  },
+  "requiredToBeDocumented": [
+    "Variable",
+    "Function",
+    "Class",
+    "Interface",
+    "Method",
+    "TypeAlias"
+  ],
+  "treatValidationWarningsAsErrors": true,
+  "intentionallyNotDocumented": [
+    "link.createLink.__type.sendImage",
+    "solidrt.createTabletLink.__type.sendImage",
+    "solidrt.TabletMirrorOptions.link.__type.hellos",
+    "solidrt.createTabletInk.__type.push",
+    "solidrt.createTabletInk.__type.clear"
+  ]
+}

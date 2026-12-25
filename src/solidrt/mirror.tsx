@@ -48,45 +48,48 @@ float grayAt(ivec2 p) {
 }
 `
 
+/** The options of {@link createTabletMirror}. */
 export type TabletMirrorOptions = {
   /**
-   * Where the pushes go: a TabletLink, or any Link. Without `hellos` (a
-   * plain Link) the mirror does not see a HELLO, and the app pushes "all"
-   * there.
+   * The link to the tablet: a `TabletLink` or a plain `Link`. A plain `Link`
+   * has no `hellos`, so the mirror does not see new connections. Your app must
+   * then push `"all"` after each connection.
    */
   link: Pick<Link, "isConnected" | "sendImage"> & { hellos?: () => number }
-  /** The tablet's screen in its own pixels, HELLO's width x height. */
+  /** The width of the tablet's screen in its own pixels. */
   width: number
+  /** The height of the tablet's screen in its own pixels. */
   height: number
   /**
-   * How the viewer holds the tablet (default "portrait"): the capture is
-   * laid out in viewerSize(orientation, width, height), and requestPush
-   * takes rects in those pixels. A function is read reactively: turned, the
-   * capture is laid out again, and the app pushes it "all".
+   * How the viewer holds the tablet. The default is `"portrait"`. The page has
+   * the size `viewerSize(orientation, width, height)`, and `requestPush` takes
+   * rectangles in those pixels. If you give a function, the mirror follows its
+   * signals. When the orientation changes, push `"all"`.
    */
   orientation?: Orientation | (() => Orientation)
   /**
-   * The part of the screen the mirror owns, in the viewer's pixels (default
-   * the whole screen): all it captures and all it may send. The subtree is
-   * laid out on the whole screen all the same, and what it draws outside
-   * the region is not seen. A function is read reactively; moved, the app
-   * pushes it "all".
+   * The part of the screen that the mirror uses, in the viewer's pixels. The
+   * default is the full screen. The mirror does not send pixels outside the
+   * region. The page still has the size of the full screen, but only the part
+   * in the region is visible. If you give a function, the mirror follows its
+   * signals. When the region changes, push `"all"`.
    */
   region?: Rect | (() => Rect)
   /**
-   * How the tablet refreshes a push (default WAVEFORM.AUTO, in grays).
-   * WAVEFORM.MONO is fast and shows black and white only: for a page of
-   * pure black on white.
+   * How the tablet refreshes a push. The default is `WAVEFORM.AUTO`, in grays.
+   * `WAVEFORM.MONO` is fast, but shows only black and white. Use it for a page
+   * that has no grays.
    */
   waveform?: Waveform
   /**
-   * Push "all" at every HELLO of a `link` with `hellos` (default true), and
-   * at the mount when the link is already up. false leaves it to the app,
-   * e.g. one that has something else to draw first.
+   * Pushes `"all"` after each connection, and at the mount if the link is
+   * already up. The default is `true`. It needs a link with `hellos`. Set it
+   * to `false` if your app must draw something else first.
    */
   pushOnHello?: boolean
 }
 
+/** The mirror that {@link createTabletMirror} makes. */
 export type TabletMirror = ReturnType<typeof createTabletMirror>
 
 /** `r` snapped out to whole pixels and clipped to `to`; null when nothing of it is in `to`. */
@@ -95,6 +98,10 @@ function clipTo(r: Rect, to: Rect): Rect | null {
   return c && { x: c.x + to.x, y: c.y + to.y, w: c.w, h: c.h }
 }
 
+/**
+ * Shows a part of the component tree on the tablet. Put that part in `<mirror.Capture>`.
+ * When it changes, call `requestPush` with the area that changed.
+ */
 export function createTabletMirror(options: TabletMirrorOptions) {
   let { link, width, height } = options
   let waveform = options.waveform ?? WAVEFORM.AUTO
@@ -152,7 +159,7 @@ export function createTabletMirror(options: TabletMirrorOptions) {
     dirty = null
   })
 
-  /**
+  /*
    * Sends `area` of the capture to the tablet, once it is drawn: a rect in
    * the viewer's pixels, clipped to the region, "all" for the whole region,
    * null for nothing. A push the link drops keeps its area for the next
@@ -167,7 +174,7 @@ export function createTabletMirror(options: TabletMirrorOptions) {
     if (!pushing) drainPushes()
   }
 
-  /**
+  /*
    * Resolves once no push is in flight: what was asked for has gone out,
    * or waits for what it lacks (the link, the capture's mount, the next
    * request after a failed push). For an app that draws after the mirror,
@@ -259,7 +266,7 @@ export function createTabletMirror(options: TabletMirrorOptions) {
     }
   }
 
-  /**
+  /*
    * The subtree the tablet gets, laid out on the viewer's screen (a
    * designSize view of viewerSize(...)) and captured where the region is. A
    * LAYOUT component: it renders laid-out views, so it goes under a
@@ -291,5 +298,19 @@ export function createTabletMirror(options: TabletMirrorOptions) {
     )
   }
 
-  return { requestPush, idle, Capture }
+  return {
+    /**
+     * Sends an area to the tablet: a rectangle in the viewer's pixels, or
+     * "all". If the link drops, the mirror keeps the area for the next push.
+     * When the orientation or the region changes, push "all" again.
+     */
+    requestPush,
+    /** Waits until no push is in progress. Use it to draw after the mirror. */
+    idle,
+    /**
+     * The component that contains the page. Mount it one time, below a parent
+     * with layout such as `<view>`. Areas without content are white.
+     */
+    Capture,
+  }
 }
