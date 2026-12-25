@@ -12,5 +12,7 @@
     "skipLibCheck": true,
     "types": ["bun"]
   },
-  "include": ["src", "test", "device/tools"]
+  "include": ["src", "test", "device/tools"],
+  // The SolidRT bridge and its tests have a tsconfig of their own (tests/).
+  "exclude": ["src/solidrt", "tests"]
 }

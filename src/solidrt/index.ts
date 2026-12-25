@@ -1,0 +1,11 @@
+// remlink/solidrt: the glue a SolidRT app on the tablet needs, on top of
+// the rest of remlink. Its link (link.ts), the tablet's gray made on the
+// GPU (gray.ts), and a SolidRT subtree mirrored to the tablet (mirror.tsx).
+//
+// It imports @solidrt/core and solid-js, optional peers of remlink: an app
+// without SolidRT never loads this entry point, and importing it there fails
+// at that import.
+
+export { createTabletLink, spawnSsh, type TabletLink, type TabletLinkOptions } from "./link.ts"
+export { grayParams, grayShader, graySize, sendGrayTexture, type GrayLayout } from "./gray.ts"
+export { createTabletMirror, type TabletMirror, type TabletMirrorOptions } from "./mirror.tsx"

@@ -4,6 +4,12 @@
   "description": "Use a reMarkable 2 as a pen tablet and second screen: an on-device server, its wire protocol, and a host-side client.",
   "type": "module",
   "private": true,
+  "files": [
+    "src/",
+    "device/deploy.sh",
+    "device/run.sh",
+    "README.md"
+  ],
   "exports": {
     "./protocol": "./src/protocol.ts",
     "./link": "./src/link.ts",
@@ -14,11 +20,14 @@
     "./rect": "./src/rect.ts",
     "./orientation": "./src/orientation.ts",
     "./targets": "./src/targets.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./solidrt": "./src/solidrt/index.ts"
   },
   "scripts": {
     "test": "bun test",
     "check": "tsc -p .",
+    "check:solidrt": "sol check",
+    "test:solidrt": "sol test tests",
     "device:sdk": "sh device/sdk.sh",
     "device:build": "sh device/build.sh",
     "device:deploy": "sh device/deploy.sh",
@@ -26,7 +35,24 @@
     "device:client": "bun device/tools/client.ts"
   },
   "devDependencies": {
+    "@solidrt/cli": "0.0.98",
+    "@solidrt/core": "0.0.98",
+    "@solidrt/flux-types": "0.0.98",
+    "@solidrt/test": "0.0.98",
     "@types/bun": "^1.3.0",
+    "solid-js": "2.0.1",
     "typescript": "^7"
+  },
+  "peerDependencies": {
+    "@solidrt/core": ">=0.0.98 <0.1.0",
+    "solid-js": "^2.0.1"
+  },
+  "peerDependenciesMeta": {
+    "@solidrt/core": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    }
   }
 }

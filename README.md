@@ -64,6 +64,10 @@ bundler has to do.
   - `remlink/pixels`: crop or pad a page to the exact screen size.
   - `remlink/testing`: `fakeServer`, a fake tablet for an app's tests (see
     "Testing an app").
+  - `remlink/solidrt` (`src/solidrt/`): for an app built on SolidRT, the
+    link as signals, the tablet's gray made on the GPU, and a SolidRT
+    subtree mirrored to the tablet (see "SolidRT"). Its tests are in
+    `tests/`.
 - `device/tools/client.ts`: a raw-protocol test client for the server
   (`bun run device:client [host] [--demo SECONDS] [--env NAME=VALUE ...]`;
   it prints every pen stroke and touch; type `p` pattern, `r` rectangle,
@@ -293,6 +297,109 @@ await session.until(frames => frames.some(f => f.type === "image"))
 tablet.drop() // the link drops; the next session is waitForSession(2)
 ```
 
+## SolidRT
+
+`remlink/solidrt` is the glue for an app built on SolidRT
+(`@solidrt/core`). It imports `@solidrt/core` and `solid-js`, which remlink
+lists as optional peers: an app with SolidRT uses its own, and one without
+installs neither. Nothing else in remlink imports them, so such an app uses
+every other entry point as before; importing `remlink/solidrt` there fails
+at that import, the bridge's own imports of them not found ("Cannot find
+package 'solid-js'").
+
+- `createTabletLink({ hosts, spawn, installHint })`, in a component body:
+  `createLink`'s link (it takes the other `LinkOptions` too) with `status`
+  a signal, `isConnected()` reading it, and `hellos()`, the number of HELLOs
+  so far. A HELLO is a fresh server, which starts on a blank screen: an
+  effect on `hellos()` sends the picture again, and runs with the
+  "connected" status already in. `hosts` is an accessor, read at every
+  connect (`() => list` for a fixed one); `spawn` defaults to `spawnSsh`,
+  `ssh` through `flux:subprocess`. Unmounting the component disposes the
+  link. How to word its status is the app's.
+- The gray pack: an IMAGE's gray is one byte a pixel, a texel four, so a
+  pass that packs four gray pixels a texel makes a texture whose readback
+  is the IMAGE as it is. The app writes `float grayAt(ivec2 p)`, the gray
+  (0 black, 1 white) at a pixel of the tablet's screen, and
+  `grayShader(source)` makes it the pass for `createShaderTexture`: its
+  `main()` covers one rect, which `grayParams(rect)` places (the uniform
+  `uGrayOrigin`, which `grayAt` may read) and `graySize(rect)` sizes,
+  `ceil(w / 4)` x `h` texels; set both again when the rect changes.
+  `sendGrayTexture(link, texture, rect, waveform)` reads it back, deflates
+  it and sends it to `rect`, resolving as `sendImage` does (false: keep it
+  dirty). A width that is a multiple of 4 saves a copy of every row (the
+  last texel's padding is dropped). `grayShader(source, "plain")` is the
+  same rect in plain gray, a pixel a texel, for a preview of it on the
+  desktop.
+- `createTabletMirror({ link, width, height, orientation, waveform })`, in a
+  component body: a SolidRT subtree, `<mirror.Capture>`, rasterized at the
+  tablet's pixels by a snapshot view, packed on the GPU and pushed to the
+  tablet by dirty rect with `mirror.requestPush(rect | "all")`. Pushes go
+  one at a time, those asked for meanwhile merged into one; a push the link
+  drops is kept for the next. `orientation` (a value or an accessor) lays
+  the capture out in the viewer's pixels, `viewerSize(orientation, width,
+  height)`, as in "A turned page", and turns it for the tablet in the pack
+  pass; `requestPush` takes rects in the viewer's pixels. `waveform`
+  defaults to `WAVEFORM.AUTO`, grays; `WAVEFORM.MONO` is fast and black and
+  white only, for a page of pure black on white. What the capture leaves
+  unpainted is white paper.
+
+`Capture` is a LAYOUT component: it renders laid-out views, so it goes under
+a laid-out parent (any `<view>` in the window), never in a `d-*` subtree.
+Mount it once; it is invisible in the window, so show the page there as
+well if the desktop should see it.
+
+```tsx
+import { createEffect, onSettled } from "solid-js"
+import { USB_HOST } from "remlink/link"
+import { WAVEFORM } from "remlink/protocol"
+import { createTabletLink, createTabletMirror } from "remlink/solidrt"
+
+function Home() {
+  let tablet = createTabletLink({ hosts: () => [USB_HOST], installHint: "run `myapp tablet-setup`" })
+  let mirror = createTabletMirror({ link: tablet, width: 1404, height: 1872, waveform: WAVEFORM.MONO })
+  onSettled(() => tablet.connect())
+  createEffect(
+    () => tablet.hellos(),
+    () => mirror.requestPush("all"), // a blank screen: the whole page
+  )
+  // After a change to the page: mirror.requestPush(theRectThatChanged)
+  return (
+    <view flex={1}>
+      <mirror.Capture>
+        <Page />
+      </mirror.Capture>
+      <text>{tablet.status().state}</text>
+    </view>
+  )
+}
+```
+
+A pass of the app's own, e.g. a video frame, packed for the tablet and shown
+plain on the desktop:
+
+```ts
+import { createShaderTexture, glsl } from "@solidrt/core/gpu"
+import { grayParams, grayShader, graySize, sendGrayTexture } from "remlink/solidrt"
+
+const FRAME = glsl`
+uniform sampler2D uVideo;
+uniform vec2 uSize;
+float grayAt(ivec2 p) {
+  vec2 uv = (vec2(p) - uGrayOrigin + 0.5) / uSize; // p within the rect
+  return dot(texture(uVideo, uv).rgb, vec3(0.299, 0.587, 0.114));
+}
+`
+let rect = { x: 0, y: 400, w: 1404, h: 1052 }
+let size = graySize(rect)
+let params = { ...grayParams(rect), uSize: [rect.w, rect.h] }
+let packed = createShaderTexture(grayShader(FRAME), size.width, size.height, params, { textures: { uVideo: video }, filter: "nearest" })
+let preview = createShaderTexture(grayShader(FRAME, "plain"), rect.w, rect.h, params, { textures: { uVideo: video } })
+let drawn = await sendGrayTexture(tablet, packed, rect, WAVEFORM.ANIMATION)
+```
+
+In an app's `sol test`, `fakeServer().spawn` is the `spawn` of
+`createTabletLink`, as in "Testing an app".
+
 ## Device setup
 
 Prerequisites: key-based SSH access to the tablet (the link uses
@@ -360,9 +467,35 @@ scp device/probe/build/epaper_probe <host>:/tmp/ && ssh <host> /tmp/epaper_probe
 ## Development
 
 ```sh
-bun test         # protocol, strokes, rects, orientation, gray-zlib, the palm filter, targets, and the link against the fake server
-bun run check    # typecheck
+bun test                # protocol, strokes, rects, orientation, gray-zlib, the palm filter, targets, the link against the fake server, the SolidRT boundary
+bun run check           # typecheck
+bun run test:solidrt    # sol test: the bridge's tests in tests/, on the GPU
+bun run check:solidrt   # sol check: the bridge and its tests
 ```
+
+`bun test` runs `test/` only (`bunfig.toml`), and `sol test` only
+`tests/*.test.ts(x)`. The two folders have a tsconfig each: the root one
+(Bun's types) leaves out `src/solidrt/` and `tests/`, and
+`tests/tsconfig.json` (JSX for Solid, the flux types) covers both. `sol
+check` checks each `tests/*.test.ts(x)`, and what it imports, with the
+`tsconfig.json` nearest above it, which is that one.
+
+To try a change in an app before it is released, install a tarball of the
+checkout in the app: it holds only what `files` lists in `package.json`,
+and the app's own Solid is the one the bridge then uses (`file:` and
+`link:` would bring this checkout's `node_modules`, a second Solid). Give
+`bun add` a relative path: an absolute one goes into the app's
+`package.json` and `bun.lock` as it is.
+
+```sh
+bun pm pack                                  # remlink-<version>.tgz
+cd ../app && bun add ../remlink/remlink-<version>.tgz
+# after each change: pack again, then `bun install --force` in the app
+```
+
+The tarball carries the last release's version, and `deploy.sh` downloads
+the server of that version: a change to the server is built and deployed
+from the checkout (`bun run device:build`, `bun run device:deploy-build`).
 
 Keep `device/src/protocol.h` and `src/protocol.ts` in step with
 `docs/protocol.md`.

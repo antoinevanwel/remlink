@@ -1,0 +1,21 @@
+{
+  // The bridge (src/solidrt/) and its tests, checked by `sol check`: it
+  // typechecks each tests/*.test.ts(x) with the tsconfig.json nearest above
+  // it, this one. JSX for Solid and the flux types; the root tsconfig.json
+  // has Bun's and leaves both folders out.
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["ESNext"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "preserve",
+    "jsxImportSource": "@solidrt/core",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "types": ["@solidrt/flux-types", "@solidrt/cli"]
+  },
+  "include": [".", "../src/solidrt"]
+}
