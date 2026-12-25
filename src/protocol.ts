@@ -374,7 +374,7 @@ export function rgbaToGray(rgba: Uint8Array, width: number, height: number): Uin
  * within the image (clip in remlink/rect). A full-width rect is returned
  * without a copy, as a view into `gray`.
  */
-export function cropGray(gray: Uint8Array<ArrayBuffer>, width: number, r: Rect): Uint8Array<ArrayBuffer> {
+export function cropGray<B extends ArrayBufferLike>(gray: Uint8Array<B>, width: number, r: Rect): Uint8Array<B> | Uint8Array<ArrayBuffer> {
   if (r.x === 0 && r.w === width) return gray.subarray(r.y * width, (r.y + r.h) * width)
   let out = new Uint8Array(r.w * r.h)
   for (let row = 0; row < r.h; row++) {

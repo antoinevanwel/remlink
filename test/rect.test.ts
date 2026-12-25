@@ -37,6 +37,13 @@ test("cropGray cuts a rect out of a screen of gray, a full-width one without a c
   expect(rows.buffer).toBe(gray.buffer)
 })
 
+test("cropGray takes gray in any buffer, shared memory too", () => {
+  let gray: Uint8Array = new Uint8Array(new SharedArrayBuffer(12))
+  gray.forEach((_, i) => (gray[i] = i))
+  expect(gray.buffer).toBeInstanceOf(SharedArrayBuffer)
+  expect(Array.from(cropGray(gray, 4, { x: 2, y: 0, w: 2, h: 3 }))).toEqual([2, 3, 6, 7, 10, 11])
+})
+
 test("deflate gives the zlib stream of bytes at hand", async () => {
   let gray = new Uint8Array([0, 255, 128, 7])
   expect(Array.from(inflateSync(await deflate(gray)))).toEqual([0, 255, 128, 7])
