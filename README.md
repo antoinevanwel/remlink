@@ -53,8 +53,8 @@ bundler has to do.
   - `remlink/targets`: `PenRouter` and `TouchRouter`, the input routed to a
     page's buttons, and `inkAreaWithout`, the ink area that leaves them out
     (see "Targets").
-  - `remlink/rect`: `inRect`, `union`, `grow`, `clip` and `subtract` on
-    `Rect`.
+  - `remlink/rect`: `inRect`, `within`, `union`, `grow`, `clip` and
+    `subtract` on `Rect`.
   - `remlink/orientation`: the screen as the viewer holds the tablet, and
     positions, rects and samples mapped between it and the tablet's pixels
     (see "A turned page").

@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test"
 import { inflateSync } from "node:zlib"
-import { clip, grow, inRect, subtract, union, type Rect } from "../src/rect.ts"
+import { clip, grow, inRect, subtract, union, within, type Rect } from "../src/rect.ts"
 import { inkBox, MAX_INK_REACH } from "../src/strokes.ts"
 import { cropGray } from "../src/protocol.ts"
 import { deflate } from "../src/gray-zlib.ts"
@@ -8,6 +8,18 @@ import { deflate } from "../src/gray-zlib.ts"
 test("inRect takes the left and top edges, not the right and bottom ones", () => {
   let r = { x: 10, y: 20, w: 5, h: 5 }
   expect([inRect(r, 10, 20), inRect(r, 14.9, 24.9), inRect(r, 15, 22), inRect(r, 12, 25), inRect(r, 9.9, 22)]).toEqual([true, true, false, false, false])
+})
+
+test("within: a rect wholly inside another, its edges on the other's included", () => {
+  let outer = { x: 10, y: 20, w: 30, h: 40 }
+  expect(within(outer, outer)).toBe(true)
+  expect(within({ x: 10, y: 20, w: 1, h: 1 }, outer)).toBe(true)
+  expect(within({ x: 39, y: 59, w: 1, h: 1 }, outer)).toBe(true)
+  expect(within({ x: 9.5, y: 30, w: 1, h: 1 }, outer)).toBe(false)
+  expect(within({ x: 39.5, y: 30, w: 1, h: 1 }, outer)).toBe(false)
+  expect(within({ x: 20, y: 19, w: 1, h: 1 }, outer)).toBe(false)
+  expect(within({ x: 20, y: 30, w: 1, h: 31 }, outer)).toBe(false)
+  expect(within({ x: 0, y: 0, w: 100, h: 100 }, outer)).toBe(false) // around it, not in it
 })
 
 test("union is the bounding box, null being nothing", () => {

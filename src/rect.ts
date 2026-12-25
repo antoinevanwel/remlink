@@ -9,6 +9,11 @@ export function inRect(r: Rect, x: number, y: number): boolean {
   return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
 
+/** Whether `r` lies wholly within `outer`, edges included: a rect is within itself. */
+export function within(r: Rect, outer: Rect): boolean {
+  return r.x >= outer.x && r.y >= outer.y && r.x + r.w <= outer.x + outer.w && r.y + r.h <= outer.y + outer.h
+}
+
 /** The bounding box of both; null stands for nothing, so `union(dirty, r)` accumulates. */
 export function union(a: Rect | null, b: Rect | null): Rect | null {
   if (!a) return b
