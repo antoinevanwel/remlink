@@ -49,6 +49,13 @@ export type FakeServerOptions = {
   reachable?: (host: string) => boolean
   /** Whether the server is installed. Without it run.sh is missing: a log line, exit 127. Default true. */
   installed?: boolean
+  /**
+   * The clock of the samples' `t` (ms; a session counts from its start).
+   * Default Date.now: wall time under bun test, and app time under the
+   * SolidRT test harness, which moves the date with its frames but keeps
+   * performance.now() at 0. A sample given its own `t` keeps it.
+   */
+  clock?: () => number
 }
 
 /** A pen sample to send: unset fields default to a pen hovering at 0,0, pressure 1 if touching. */
@@ -98,7 +105,8 @@ export function fakeServer(options: FakeServerOptions = {}) {
     let decoder = new HostFrameDecoder()
     let waiters = new Set<{ check: () => void; fail: (e: Error) => void }>()
     let error: Error | undefined
-    let startedAt = performance.now()
+    let now = options.clock ?? Date.now
+    let startedAt = now()
     let ended = false
     let end = (code: number | null, signal: string | null = null) => {
       if (ended) return
@@ -107,7 +115,7 @@ export function fakeServer(options: FakeServerOptions = {}) {
       errOut.close()
       exited.resolve({ code, signal })
     }
-    let clock = () => Math.round(performance.now() - startedAt)
+    let clock = () => Math.round(now() - startedAt)
 
     let session: FakeSession = {
       target,

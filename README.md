@@ -284,7 +284,10 @@ quits on BYE and records the frames the PC sends, decoded (`received`:
 `bye`, `ping`). It sends pen and touch samples, unset fields filled in, and
 drops the link with `drop()` or `exit(code)`. Options make it greet or ACK
 only when told to, stay up after BYE, make hosts unreachable, or have no
-server installed.
+server installed. Samples are timed by `Date.now()` from the session's
+start (or the `clock` option, or a `t` of their own), which the SolidRT test
+harness moves with its frames: under `sol test`, `app.advance(ms)` is time
+passing for the samples too, and so for `PalmFilter`.
 
 ```ts
 import { createLink } from "remlink/link"
