@@ -37,12 +37,13 @@ bun install
 | `device/probe/` | The probe for the screen modes. |
 | `docs/api/` | The API reference. A script writes it from the comments in `src/`. |
 | `tools/api-docs/` | The script for the API reference. |
+| `docs/solidrt.md` | The guide for SolidRT apps. |
 | `docs/protocol.md` | The protocol between the computer and the server. |
 
 ## Test and check
 
 ```sh
-bun test                # test the library and the README examples
+bun test                # test the library and the examples in the documents
 bun run check           # check the types of the library
 bun run test:solidrt    # test the SolidRT module, on the GPU
 bun run check:solidrt   # check the types of the SolidRT module

@@ -2,12 +2,11 @@ import { afterAll, expect, test } from "bun:test"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
-// The README's examples typecheck, and its links lead somewhere. The
-// examples go to a folder in the repository, where `remlink/...` and the
+// The examples in the README and in docs/solidrt.md typecheck, and the links
+// in the documents lead somewhere. The examples go to a folder in the repository, where `remlink/...` and the
 // SolidRT packages resolve as they do in an app.
 
 const ROOT = resolve(import.meta.dir, "..")
-const README = await Bun.file(join(ROOT, "README.md")).text()
 
 /**
  * What an example may use without declaring it, because the text or an
@@ -73,8 +72,10 @@ afterAll(() => {
   for (let dir of dirs) rmSync(dir, { recursive: true, force: true })
 })
 
-/** Typechecks the examples under the options of `base`; what tsc says, with the README's lines. */
-async function typecheck(list: Example[], base: string, types: string[]): Promise<string> {
+/** Typechecks the examples in `page` under the options of `base`; what tsc says, with the page's lines. */
+async function typecheck(page: string, base: string, types: string[]): Promise<string> {
+  let list = examples(await Bun.file(join(ROOT, page)).text())
+  if (list.length === 0) return `${page}: no examples found`
   let dir = mkdtempSync(join(ROOT, ".readme-check-"))
   dirs.push(dir)
   for (let e of list) await Bun.write(join(dir, `line${e.line}.${e.lang}`), toModule(e))
@@ -82,21 +83,15 @@ async function typecheck(list: Example[], base: string, types: string[]): Promis
   let tsc = Bun.spawnSync([process.execPath, "x", "tsc", "-p", dir, "--pretty", "false"], { cwd: ROOT })
   let out = tsc.stdout.toString() + tsc.stderr.toString()
   // Line 1 of a module is what toModule adds.
-  return out.replace(/[^\s(]*line(\d+)\.tsx?\((\d+),/g, (_, at, line) => `README.md(${Number(at) + Number(line) - 2},`)
+  return out.replace(/[^\s(]*line(\d+)\.tsx?\((\d+),/g, (_, at, line) => `${page}(${Number(at) + Number(line) - 2},`)
 }
 
-let solidrt = (e: Example) => e.lang === "tsx" || /@solidrt|remlink\/solidrt/.test(e.code)
-
-test("the examples typecheck", async () => {
-  let list = examples(README).filter(e => !solidrt(e))
-  expect(list.length).toBeGreaterThan(5)
-  expect(await typecheck(list, "tsconfig.json", ["bun"])).toBe("")
+test("the README's examples typecheck", async () => {
+  expect(await typecheck("README.md", "tsconfig.json", ["bun"])).toBe("")
 }, 60_000)
 
 test("the SolidRT examples typecheck", async () => {
-  let list = examples(README).filter(solidrt)
-  expect(list.length).toBeGreaterThan(2)
-  expect(await typecheck(list, "tests/tsconfig.json", ["@solidrt/flux-types", "@solidrt/cli"])).toBe("")
+  expect(await typecheck("docs/solidrt.md", "tests/tsconfig.json", ["@solidrt/flux-types", "@solidrt/cli"])).toBe("")
 }, 60_000)
 
 /** The anchors GitHub gives a page's headings. */
@@ -114,7 +109,7 @@ function anchors(md: string): Set<string> {
 
 test("the links in the documents lead somewhere", async () => {
   let broken: string[] = []
-  let pages = ["README.md", "DEVELOPMENT.md", "docs/protocol.md", ...Array.from(new Bun.Glob("docs/api/*.md").scanSync(ROOT))]
+  let pages = ["README.md", "DEVELOPMENT.md", "docs/protocol.md", "docs/solidrt.md", ...Array.from(new Bun.Glob("docs/api/*.md").scanSync(ROOT))]
   for (let page of pages) {
     let md = await Bun.file(join(ROOT, page)).text()
     for (let [, link] of md.replace(/^( *)```[\s\S]*?^\1```$/gm, "").matchAll(/\]\(([^)\s]+)\)/g)) {
