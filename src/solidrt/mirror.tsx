@@ -6,34 +6,43 @@
 // The subtree is laid out as the viewer holds the tablet: in the viewer's
 // pixels (remlink/orientation), and turned into the tablet's in the pack
 // pass. Pen, touch and targets turned with the same functions line up with
-// it.
+// it. The mirror owns a region of that screen, by default all of it, and
+// sends no pixel outside it: only the region is captured and packed, and
+// every push is clipped to it, so the rest of the screen is the app's to
+// draw (a video beside a bar of controls).
+//
+// The orientation and the region are the mirror's layout. A rect asked for
+// is a rect of the layout in force; when the layout changes, what was asked
+// for under the old one is dropped, a push of it in flight too, and the app
+// pushes "all" for the new one.
 //
 // Call createTabletMirror() in a component body (it creates signals and GPU
-// resources owned there), mount its <Capture> once, anywhere inside the
-// window, and call requestPush() from event handlers, effects and link
-// callbacks.
+// resources owned there, and stops with it), mount its <Capture> once,
+// anywhere inside the window, and call requestPush() from event handlers,
+// effects and link callbacks.
 
-import { createEffect, createMemo, createSignal, flush, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, flush, onCleanup, untrack } from "solid-js"
 import { displayScale, snapshotTexture, type Element } from "@solidrt/core"
 import { createShaderTexture, glsl, setTargetParams, setTargetSize } from "@solidrt/core/gpu"
 import type { Link } from "../link.ts"
 import { rectToTablet, viewerSize, type Orientation } from "../orientation.ts"
-import { WAVEFORM, type Rect, type Waveform } from "../protocol.ts"
+import { ENCODING, WAVEFORM, type Rect, type Waveform } from "../protocol.ts"
 import { clip, union } from "../rect.ts"
-import { grayParams, grayShader, graySize, sendGrayTexture } from "./gray.ts"
+import { grayParams, grayShader, graySize, readGrayZlib } from "./gray.ts"
 
 // A pixel of the tablet's screen, at its center, is (h - y, x) of the
-// viewer's turned (toViewer), where the capture is sampled.
+// viewer's turned (toViewer); the capture holds uRegion of the viewer's
+// screen (x, y, w, h).
 const MIRROR_GRAY = glsl`
 uniform sampler2D uCapture;
 uniform vec2 uTablet;
 uniform float uLandscape;
+uniform vec4 uRegion;
 
 float grayAt(ivec2 p) {
   vec2 c = vec2(p) + 0.5;
   vec2 v = uLandscape > 0.5 ? vec2(uTablet.y - c.y, c.x) : c;
-  vec2 size = uLandscape > 0.5 ? uTablet.yx : uTablet;
-  vec4 s = texture(uCapture, v / size);
+  vec4 s = texture(uCapture, (v - uRegion.xy) / uRegion.zw);
   return clamp(dot(s.rgb, vec3(0.299, 0.587, 0.114)) + (1.0 - s.a), 0.0, 1.0);
 }
 `
@@ -52,6 +61,14 @@ export type TabletMirrorOptions = {
    */
   orientation?: Orientation | (() => Orientation)
   /**
+   * The part of the screen the mirror owns, in the viewer's pixels (default
+   * the whole screen): all it captures and all it may send. The subtree is
+   * laid out on the whole screen all the same, and what it draws outside
+   * the region is not seen. A function is read reactively; moved, the app
+   * pushes it "all".
+   */
+  region?: Rect | (() => Rect)
+  /**
    * How the tablet refreshes a push (default WAVEFORM.AUTO, in grays).
    * WAVEFORM.MONO is fast and shows black and white only: for a page of
    * pure black on white.
@@ -61,122 +78,195 @@ export type TabletMirrorOptions = {
 
 export type TabletMirror = ReturnType<typeof createTabletMirror>
 
+/** `r` snapped out to whole pixels and clipped to `to`; null when nothing of it is in `to`. */
+function clipTo(r: Rect, to: Rect): Rect | null {
+  let c = clip({ x: r.x - to.x, y: r.y - to.y, w: r.w, h: r.h }, to.w, to.h)
+  return c && { x: c.x + to.x, y: c.y + to.y, w: c.w, h: c.h }
+}
+
 export function createTabletMirror(options: TabletMirrorOptions) {
   let { link, width, height } = options
   let waveform = options.waveform ?? WAVEFORM.AUTO
-  let given = options.orientation
-  let orientation = typeof given === "function" ? given : () => given ?? "portrait"
-  let viewer = createMemo(() => viewerSize(orientation(), width, height))
+  let orientationOption = options.orientation
+  let orientation = typeof orientationOption === "function" ? orientationOption : () => orientationOption ?? "portrait"
+  let regionOption = options.region
+  let region = typeof regionOption === "function" ? regionOption : () => regionOption
+  // The layout: the orientation, the viewer's screen, and the region on it
+  // (null when none of it is on the screen).
+  let layout = createMemo(() => {
+    let o = orientation()
+    let viewer = viewerSize(o, width, height)
+    let r = region()
+    return { orientation: o, viewer, region: r ? clipTo(r, { x: 0, y: 0, w: viewer.width, h: viewer.height }) : { x: 0, y: 0, w: viewer.width, h: viewer.height } }
+  })
   let [captureNode, setCaptureNode] = createSignal<{ id: number }>()
-  // One pack target while the capture is mounted, resized to each push's rect.
+  // One pack target while the capture is mounted, sized to each push's rect.
   let packTarget = createMemo(() => {
     let node = captureNode()
     if (!node) return undefined
-    let screen = { x: 0, y: 0, w: width, h: height }
-    let size = graySize(screen)
     return createShaderTexture(
       grayShader(MIRROR_GRAY),
-      size.width,
-      size.height,
-      { ...grayParams(screen), uTablet: [width, height], uLandscape: 0 },
+      1,
+      1,
+      { ...grayParams({ x: 0, y: 0, w: 4, h: 1 }), uTablet: [width, height], uLandscape: 0, uRegion: [0, 0, 1, 1] },
       { textures: { uCapture: snapshotTexture(node) }, filter: "nearest", label: "tablet-mirror" },
     )
   })
 
   let pushing = false
-  // In the viewer's pixels.
+  let disposed = false
+  // What is asked for: the whole region, and a rect of the viewer's pixels.
+  let all = false
   let dirty: Rect | null = null
+  // Counts the layout's changes: a push begun under another count is stale.
+  let epoch = 0
+  let idleWaiters: (() => void)[] = []
+
+  let layoutKey = (l: ReturnType<typeof layout>) => `${l.orientation} ${l.region ? `${l.region.x},${l.region.y},${l.region.w},${l.region.h}` : "-"}`
+  let lastKey: string | undefined
+  createEffect(
+    () => layoutKey(layout()),
+    key => {
+      if (lastKey !== undefined && key !== lastKey) {
+        epoch++
+        dirty = null
+      }
+      lastKey = key
+    },
+  )
+
+  onCleanup(() => {
+    disposed = true
+    all = false
+    dirty = null
+  })
 
   /**
    * Sends `area` of the capture to the tablet, once it is drawn: a rect in
-   * the viewer's pixels, "all" for the whole screen, null for nothing. A
-   * push the link drops keeps its area for the next one. Nothing is sent
-   * while the link is down; a fresh server starts on a blank screen, so
-   * push "all" at every HELLO (TabletLink.hellos).
+   * the viewer's pixels, clipped to the region, "all" for the whole region,
+   * null for nothing. A push the link drops keeps its area for the next
+   * one. Nothing is sent while the link is down; a fresh server starts on a
+   * blank screen, so push "all" at every HELLO (TabletLink.hellos). A rect
+   * is of the layout in force: after a turn or a move of the region, push
+   * "all", and what was asked for before it is dropped.
    */
   function requestPush(area: Rect | "all" | null) {
-    let v = untrack(viewer)
-    let r = area === "all" ? { x: 0, y: 0, w: v.width, h: v.height } : area && clip(area, v.width, v.height)
-    if (!r) return
-    dirty = union(dirty, r)
+    if (disposed || !area) return
+    if (area === "all") all = true
+    else dirty = union(dirty, area)
     if (!pushing) drainPushes()
+  }
+
+  /**
+   * Resolves once no push is in flight: what was asked for has gone out,
+   * or waits for what it lacks (the link, the capture's mount, the next
+   * request after a failed push). For an app that draws after the mirror,
+   * and for tests.
+   */
+  function idle(): Promise<void> {
+    if (!pushing) return Promise.resolve()
+    return new Promise(resolve => idleWaiters.push(resolve))
   }
 
   // Requests made before the capture mounted are sent once it has.
   createEffect(packTarget, target => {
-    if (target && dirty && !pushing) drainPushes()
+    if (target && (all || dirty) && !pushing) drainPushes()
   })
+
+  /** Whether the layout has changed since `since`, with what the app wrote so far landed. */
+  function stale(since: number) {
+    flush()
+    return epoch !== since
+  }
 
   // Its reads are untracked: it runs from handlers and effects alike, and
   // reads what is there now.
   async function drainPushes() {
     pushing = true
-    let area: Rect | null = null
+    // The push in flight: kept if the link drops it, under the same layout.
+    let inFlight: { area: Rect; epoch: number } | null = null
     try {
-      while (dirty && untrack(() => link.isConnected())) {
+      for (;;) {
+        // Out of the caller first: called from an effect (a push at HELLO),
+        // flush() would do nothing there. Then what the app wrote lands,
+        // the layout with it.
+        await Promise.resolve()
+        if (disposed) return
+        flush()
+        if (!(all || dirty) || !untrack(() => link.isConnected())) break
         let target = untrack(packTarget)
         if (!target) break
-        let v = untrack(viewer)
-        area = clip(dirty, v.width, v.height)
+        let { orientation: o, region: r } = untrack(layout)
+        let area = r && (all ? r : clipTo(dirty!, r))
+        all = false
         dirty = null
-        if (!area) continue
-        let o = untrack(orientation)
+        if (!r || !area) continue
+        let since = epoch
+        inFlight = { area, epoch: since }
         let rect = rectToTablet(o, area, width, height)
         let size = graySize(rect)
         setTargetSize(target, size.width, size.height)
-        setTargetParams(target, { ...grayParams(rect), uLandscape: o === "landscape" ? 1 : 0 })
-        await captured()
-        let drawn = await sendGrayTexture(link, target, rect, waveform)
-        if (!drawn) break
-        area = null
+        setTargetParams(target, { ...grayParams(rect), uLandscape: o === "landscape" ? 1 : 0, uRegion: [r.x, r.y, r.w, r.h] })
+        // The snapshot re-rasterizes at the next paint, the pack pass after it.
+        for (let i = 0; i < 2; i++) await new Promise(f => requestAnimationFrame(f))
+        if (disposed) return
+        if (stale(since)) {
+          inFlight = null
+          continue
+        }
+        let zlib = await readGrayZlib(target, rect)
+        if (disposed) return
+        if (stale(since)) {
+          inFlight = null
+          continue
+        }
+        if (!(await link.sendImage(rect, zlib, ENCODING.ZLIB, waveform))) break
+        inFlight = null
       }
     } catch (e) {
-      console.error(`remlink: updating the tablet failed: ${e instanceof Error ? e.message : e}`)
+      if (!disposed) console.error(`remlink: updating the tablet failed: ${e instanceof Error ? e.message : e}`)
     } finally {
-      // Not drawn, or failed: the area stays dirty for the next push.
-      dirty = union(dirty, area)
+      // Not drawn, or failed: the area stays asked for, unless the layout
+      // it was of is gone.
+      if (inFlight && !disposed && inFlight.epoch === epoch) dirty = union(dirty, inFlight.area)
       pushing = false
+      let waiters = idleWaiters
+      idleWaiters = []
+      for (let w of waiters) w()
     }
   }
 
   /**
-   * Resolves once the capture shows the latest state: it lands on flush,
-   * and the snapshot re-rasterizes at the next paint, the pack pass after
-   * it. The flush waits for the caller to return first: called from an
-   * effect (a push at HELLO), flush() would do nothing there.
-   */
-  async function captured() {
-    await Promise.resolve()
-    flush()
-    for (let i = 0; i < 2; i++) await new Promise(r => requestAnimationFrame(r))
-  }
-
-  /**
-   * The subtree the tablet gets, laid out in the viewer's pixels (a
-   * designSize view of viewerSize(...)). A LAYOUT component: it renders
-   * laid-out views, so it goes under a laid-out parent, never in a d-*
-   * subtree. Inside the window, clipped to a pixel and transparent: a
-   * snapshot boundary placed off the window is never painted, so it never
-   * rasterizes. Where nothing in it paints, the tablet gets white paper.
+   * The subtree the tablet gets, laid out on the viewer's screen (a
+   * designSize view of viewerSize(...)) and captured where the region is. A
+   * LAYOUT component: it renders laid-out views, so it goes under a
+   * laid-out parent, never in a d-* subtree. Inside the window, clipped to
+   * a pixel and transparent: a snapshot boundary placed off the window is
+   * never painted, so it never rasterizes. Where nothing in it paints, the
+   * tablet gets white paper.
    */
   function Capture(props: { children: Element }) {
+    let r = () => layout().region ?? { x: 0, y: 0, w: 1, h: 1 }
     return (
       <view position="absolute" left={0} top={0} width={1} height={1} overflow="hidden" opacity={0} pointerEvents="none">
         <view
           position="absolute"
           left={0}
           top={0}
-          width={viewer().width / displayScale()}
-          height={viewer().height / displayScale()}
-          designSize={[viewer().width, viewer().height]}
+          width={r().w / displayScale()}
+          height={r().h / displayScale()}
+          designSize={[r().w, r().h]}
+          overflow="hidden"
           repaintBoundary="snapshot"
           ref={setCaptureNode}
         >
-          {props.children}
+          <view position="absolute" left={-r().x} top={-r().y} width={layout().viewer.width} height={layout().viewer.height}>
+            {props.children}
+          </view>
         </view>
       </view>
     )
   }
 
-  return { requestPush, Capture }
+  return { requestPush, idle, Capture }
 }

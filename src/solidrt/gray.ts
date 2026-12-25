@@ -77,11 +77,20 @@ export function grayParams(rect: Rect): { uGrayOrigin: [number, number] } {
  * size is not graySize(rect), or the readback fails.
  */
 export async function sendGrayTexture(link: Pick<Link, "sendImage">, texture: TextureId, rect: Rect, waveform: Waveform = WAVEFORM.AUTO): Promise<boolean> {
+  return link.sendImage(rect, await readGrayZlib(texture, rect), ENCODING.ZLIB, waveform)
+}
+
+/**
+ * sendGrayTexture up to the send: the packed texture of `rect` read back,
+ * its padding dropped, deflated. For the bridge's own use, which checks
+ * that the image still holds before it sends it.
+ */
+export async function readGrayZlib(texture: TextureId, rect: Rect): Promise<Uint8Array> {
   let { width, height, data } = await readTextureAsync(texture)
   let want = graySize(rect)
   if (width !== want.width || height !== want.height) {
     throw new Error(`remlink: a gray texture for a ${rect.w}x${rect.h} rect is ${want.width}x${want.height} texels, not ${width}x${height}`)
   }
   let gray = width * 4 === rect.w ? data : cropGray(data, width * 4, { x: 0, y: 0, w: rect.w, h: rect.h })
-  return link.sendImage(rect, await deflate(gray), ENCODING.ZLIB, waveform)
+  return deflate(gray)
 }

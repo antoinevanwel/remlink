@@ -337,18 +337,29 @@ package 'solid-js'").
   last texel's padding is dropped). `grayShader(source, "plain")` is the
   same rect in plain gray, a pixel a texel, for a preview of it on the
   desktop.
-- `createTabletMirror({ link, width, height, orientation, waveform })`, in a
-  component body: a SolidRT subtree, `<mirror.Capture>`, rasterized at the
-  tablet's pixels by a snapshot view, packed on the GPU and pushed to the
-  tablet by dirty rect with `mirror.requestPush(rect | "all")`. Pushes go
-  one at a time, those asked for meanwhile merged into one; a push the link
-  drops is kept for the next. `orientation` (a value or an accessor) lays
-  the capture out in the viewer's pixels, `viewerSize(orientation, width,
-  height)`, as in "A turned page", and turns it for the tablet in the pack
-  pass; `requestPush` takes rects in the viewer's pixels. `waveform`
-  defaults to `WAVEFORM.AUTO`, grays; `WAVEFORM.MONO` is fast and black and
-  white only, for a page of pure black on white. What the capture leaves
-  unpainted is white paper.
+- `createTabletMirror({ link, width, height, orientation, region, waveform })`,
+  in a component body: a SolidRT subtree, `<mirror.Capture>`, rasterized at
+  the tablet's pixels by a snapshot view, packed on the GPU and pushed to
+  the tablet by dirty rect with `mirror.requestPush(rect | "all")`. Pushes
+  go one at a time, those asked for meanwhile merged into one; a push the
+  link drops is kept for the next. `orientation` (a value or an accessor)
+  lays the capture out in the viewer's pixels, `viewerSize(orientation,
+  width, height)`, as in "A turned page", and turns it for the tablet in the
+  pack pass; `requestPush` takes rects in the viewer's pixels. `region` (a
+  rect in those pixels, a value or an accessor; default the whole screen) is
+  the part of the screen the mirror owns: only it is captured and packed,
+  every push is clipped to it, and `"all"` is all of it, so the rest of the
+  screen stays the app's (a bar of controls beside a video). The
+  orientation and the region are the mirror's layout: when either changes,
+  what was asked for under the old one is dropped, a push of it in flight
+  too, and the app pushes `"all"` again. `waveform` defaults to
+  `WAVEFORM.AUTO`, grays; `WAVEFORM.MONO` is fast and black and white only,
+  for a page of pure black on white. What the capture leaves unpainted is
+  white paper. `await mirror.idle()` waits until no push is in flight: what
+  was asked for has gone out and been drawn, or waits for what it lacks
+  (the link, the capture's mount, a next request after a failed push). An
+  app that draws next to the mirror awaits it to draw after it. Unmounting
+  the component stops the mirror: nothing more is sent.
 
 `Capture` is a LAYOUT component: it renders laid-out views, so it goes under
 a laid-out parent (any `<view>` in the window), never in a `d-*` subtree.

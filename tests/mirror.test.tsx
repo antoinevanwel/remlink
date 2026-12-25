@@ -1,5 +1,5 @@
 import { test, expect, type TestApp } from "@solidrt/test"
-import { createEffect, createSignal } from "solid-js"
+import { createEffect, createSignal, Show } from "solid-js"
 import { rectToTablet, viewerSize, type Orientation } from "../src/orientation.ts"
 import { WAVEFORM, type Rect, type Waveform } from "../src/protocol.ts"
 import { union } from "../src/rect.ts"
@@ -12,6 +12,7 @@ const H = 1872
 
 type Setup = {
   orientation?: Orientation
+  region?: Rect
   waveform?: Waveform
   /** Push the whole screen at every HELLO, as an app does (default true). */
   pushOnHello?: boolean
@@ -20,16 +21,18 @@ type Setup = {
 
 /**
  * A page mirrored to a fake tablet: white, with a black box the test moves
- * (`setBox`), laid out in the viewer's pixels.
+ * (`setBox`), laid out in the viewer's pixels. The link is made above the
+ * mirror, which `setShown(false)` unmounts; `setOrientation` turns it.
  */
 async function setup(app: TestApp, box: Rect, options: Setup = {}) {
   let fake = fakeServer(options.fake)
   let [boxNow, setBox] = createSignal(box)
+  let [orientation, setOrientation] = createSignal<Orientation>(options.orientation ?? "portrait")
+  let [shown, setShown] = createSignal(true)
   let link!: TabletLink
   let mirror!: TabletMirror
   function Page() {
-    link = createTabletLink({ hosts: () => ["tablet"], spawn: fake.spawn, log: () => {} })
-    mirror = createTabletMirror({ link, width: W, height: H, orientation: options.orientation, waveform: options.waveform })
+    mirror = createTabletMirror({ link, width: W, height: H, orientation, region: options.region, waveform: options.waveform })
     if (options.pushOnHello !== false) {
       createEffect(
         () => link.hellos(),
@@ -45,13 +48,30 @@ async function setup(app: TestApp, box: Rect, options: Setup = {}) {
       </mirror.Capture>
     )
   }
-  await app.mount(() => <Page />)
+  function Root() {
+    link = createTabletLink({ hosts: () => ["tablet"], spawn: fake.spawn, log: () => {} })
+    return (
+      <view flex={1}>
+        <Show when={shown()}>
+          <Page />
+        </Show>
+      </view>
+    )
+  }
+  await app.mount(() => <Root />)
   let connect = async () => {
     link.connect()
     await app.until(() => link.isConnected())
     return fake.sessions.at(-1)!
   }
-  return { fake, link, mirror, setBox, connect }
+  return { fake, link, mirror, setBox, setOrientation, setShown, connect }
+}
+
+/** Waits, frames running, until `promise` has settled. */
+async function settled(app: TestApp, promise: Promise<unknown>) {
+  let done = false
+  promise.then(() => (done = true))
+  await app.until(() => done)
 }
 
 /** `r` is black in what the tablet got, and the pixels around it white (tablet pixels). */
@@ -182,4 +202,93 @@ test("a push the link drops is kept, and goes out with the next", async app => {
   mirror.requestPush(b)
   await app.until(() => images(second).length === 1)
   expect(images(second)[0].rect).toEqual(union(a, b))
+})
+
+test("a mirror with a region sends nothing outside it, and captures only it", async app => {
+  // A bar along the bottom of a turned screen, the rest of it the app's.
+  let region = { x: 600, y: 1200, w: 520, h: 152 }
+  let box = { x: 610, y: 1210, w: 40, h: 20 }
+  let { mirror, connect } = await setup(app, box, { orientation: "landscape", region })
+  let session = await connect()
+  await settled(app, mirror.idle())
+  let [image] = images(session)
+  expect(image.rect).toEqual(rectToTablet("landscape", region, W, H))
+  await expectBlackBox(image, rectToTablet("landscape", box, W, H))
+  // A rect reaching past the region is cut to it.
+  mirror.requestPush({ x: 0, y: 0, w: 700, h: 1300 })
+  await settled(app, mirror.idle())
+  expect(images(session)[1].rect).toEqual(rectToTablet("landscape", { x: 600, y: 1200, w: 100, h: 100 }, W, H))
+  mirror.requestPush({ x: 0, y: 0, w: 500, h: 500 }) // wholly off it
+  await settled(app, mirror.idle())
+  expect(images(session).length).toBe(2)
+})
+
+test("what a dropped push kept is forgotten when the page turns, not sent turned", async app => {
+  let { fake, link, mirror, setOrientation, connect } = await setup(app, { x: 0, y: 0, w: 10, h: 10 }, { pushOnHello: false, fake: { ackImages: false } })
+  let first = await connect()
+  mirror.requestPush({ x: 20, y: 1800, w: 64, h: 64 })
+  await app.until(() => images(first).length === 1)
+  fake.drop() // before the ACK: kept, as a rect of the portrait page
+  await app.until(() => !link.isConnected())
+  setOrientation("landscape")
+  await app.advance(3000)
+  await app.until(() => link.isConnected())
+  let second = fake.sessions.at(-1)!
+  let b = { x: 300, y: 300, w: 8, h: 8 }
+  mirror.requestPush(b)
+  await app.until(() => images(second).length === 1)
+  expect(images(second)[0].rect).toEqual(rectToTablet("landscape", b, W, H))
+})
+
+test("a push whose page turns while it is captured is dropped", async app => {
+  let { mirror, setOrientation, connect } = await setup(app, { x: 0, y: 0, w: 10, h: 10 }, { pushOnHello: false })
+  let session = await connect()
+  mirror.requestPush({ x: 20, y: 1800, w: 64, h: 64 })
+  await app.frame() // the push is under way, waiting for the capture
+  setOrientation("landscape")
+  await settled(app, mirror.idle())
+  expect(images(session)).toEqual([])
+  // What is asked for under the new layout goes out.
+  mirror.requestPush("all")
+  await settled(app, mirror.idle())
+  expect(images(session).map(i => i.rect)).toEqual([{ x: 0, y: 0, w: W, h: H }])
+})
+
+test("unmounted, the mirror sends nothing more and logs nothing", async app => {
+  let { mirror, setShown, connect } = await setup(app, { x: 0, y: 0, w: 10, h: 10 }, { pushOnHello: false })
+  let session = await connect()
+  let errors: unknown[][] = []
+  let consoleError = console.error
+  console.error = (...args: unknown[]) => void errors.push(args)
+  try {
+    mirror.requestPush("all")
+    await app.frame()
+    setShown(false)
+    await app.settle()
+    await settled(app, mirror.idle())
+    mirror.requestPush("all")
+    await app.settle()
+  } finally {
+    console.error = consoleError
+  }
+  expect(images(session)).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test("idle resolves once what was asked for is drawn, at once when nothing is", async app => {
+  let { mirror, connect } = await setup(app, { x: 0, y: 0, w: 10, h: 10 }, { pushOnHello: false, fake: { ackImages: false } })
+  let session = await connect()
+  let now = false
+  mirror.idle().then(() => (now = true))
+  await Promise.resolve()
+  expect(now).toBe(true)
+
+  let done = false
+  mirror.requestPush({ x: 0, y: 0, w: 8, h: 8 })
+  mirror.idle().then(() => (done = true))
+  await app.until(() => images(session).length === 1)
+  await app.settle()
+  expect(done).toBe(false) // sent, not yet drawn
+  session.ack(images(session)[0].seq)
+  await app.until(() => done)
 })
