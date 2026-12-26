@@ -1,6 +1,6 @@
 # Use remlink with SolidRT
 
-`remlink/solidrt` connects an app built with SolidRT (`@solidrt/core`) to the
+`remlink/solidrt` connects an app built with [SolidRT](https://solidrt.com) to the
 tablet. It gives you these parts:
 
 - A link with signals for its status.
@@ -25,6 +25,8 @@ describes all functions and options.
 
 Your app must have `@solidrt/core` and `solid-js`. They are optional peer
 dependencies of remlink. No other remlink module uses them.
+
+The source of SolidRT is on [GitHub](https://github.com/wellawaretech/solidrt).
 
 ## Show a page on the tablet
 

@@ -320,9 +320,9 @@ See [`remlink/testing`](docs/api/testing.md#fakeserveroptions) for the options.
 
 ## SolidRT
 
-For an app built with SolidRT (`@solidrt/core`), `remlink/solidrt` shows a part
-of your component tree on the tablet. It also connects the pen and touch input
-to your page. [docs/solidrt.md](docs/solidrt.md) tells how to use it.
+For an app built with [SolidRT](https://solidrt.com), `remlink/solidrt` shows a
+part of your component tree on the tablet. It also connects the pen and touch
+input to your page. [docs/solidrt.md](docs/solidrt.md) tells how to use it.
 
 ## API reference
 
