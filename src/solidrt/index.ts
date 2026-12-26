@@ -17,7 +17,7 @@
 export { createTabletLink, spawnSsh, type TabletLink, type TabletLinkOptions } from "./link.ts"
 // What an app's glue around the link names, so it imports from here alone.
 export { USB_HOST, type InkArea, type Link, type LinkOptions, type LinkStatus, type ServerProcess, type Spawn, type SpawnTarget } from "../link.ts"
-export { grayParams, grayShader, graySize, sendGrayTexture, type GrayLayout } from "./gray.ts"
+export { grayParams, grayShader, graySize, sendGrayTexture, type GrayLayout, type GrayView } from "./gray.ts"
 export { createTabletMirror, type TabletMirror, type TabletMirrorOptions } from "./mirror.tsx"
 export { createTabletInk, Strokes, type TabletInk } from "./ink.tsx"
 export { createTabletInput, type TabletInput, type TabletInputOptions } from "./input.ts"

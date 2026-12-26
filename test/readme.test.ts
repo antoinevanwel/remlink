@@ -30,6 +30,7 @@ const GIVEN: Record<string, { from: string; is?: string; only?: RegExp }> = {
 }
 const GIVEN_AS: Record<string, string> = {
   gray: "Uint8Array",
+  rgba: "Uint8Array",
   Page: "() => any",
   Buttons: "() => any",
 }

@@ -19,9 +19,13 @@ p)`. The function returns the gray at pixel `p` of the tablet's screen, in
 the tablet's own pixels. Do not write a `main()` or a `#version` line in
 `source`.
 
-The shader declares `uniform vec2 uGrayOrigin` before `source`. It is the
-top left corner of the rectangle, and `grayAt` can use it. For example, `p -
-ivec2(uGrayOrigin)` is the pixel in the rectangle.
+The shader declares these names before `source`, and `grayAt` can use them:
+
+| Name | Purpose |
+| --- | --- |
+| `float grayOf(vec4 color)` | Returns the gray of a premultiplied color, on a white background. |
+| `vec2 viewerAt(ivec2 p)` | Returns the center of pixel `p` in the viewer's pixels. For a landscape page, give `view` to `grayParams`. |
+| `uniform vec2 uGrayOrigin` | The top left corner of the rectangle. For example, `p - ivec2(uGrayOrigin)` is the pixel in the rectangle. |
 
 Set the size of the texture with `graySize(rect, layout)`, and its params
 with `grayParams(rect)`. When the rectangle changes, set the two again with
@@ -82,24 +86,30 @@ Returns the size of the texture for `rect`. A packed texture is `ceil(w /
 ### grayParams()
 
 ```ts
-function grayParams(rect: Rect): {
+function grayParams(rect: Rect, view?: GrayView): {
+[param: string]: number | number[];
   uGrayOrigin: [number, number];
 };
 ```
 
-Returns the params that the shader of [grayShader](#grayshader) needs for `rect`:
-its top left corner on the tablet's screen.
+Returns the params that the shader of [grayShader](#grayshader) needs for `rect`,
+a rectangle in the tablet's own pixels.
+
+Give `view` only if `grayAt` uses `viewerAt`. Without `view`, `viewerAt`
+uses portrait.
 
 #### Parameters
 
 | Parameter | Type |
 | ------ | ------ |
 | `rect` | [`Rect`](protocol.md#rect) |
+| `view?` | [`GrayView`](#grayview) |
 
 #### Returns
 
 ```ts
 {
+[param: string]: number | number[];
   uGrayOrigin: [number, number];
 }
 ```
@@ -417,6 +427,26 @@ How a texture holds the gray pixels.
 
 ***
 
+### GrayView
+
+```ts
+type GrayView = {
+  orientation: Orientation;
+  height: number;
+};
+```
+
+How the viewer sees the tablet, for [grayParams](#grayparams).
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-orientation"></a> `orientation` | [`Orientation`](orientation.md#orientation) | How the viewer holds the tablet. |
+| <a id="property-height"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
+
+***
+
 ### TabletInk
 
 ```ts
@@ -457,8 +487,8 @@ The options of [createTabletInput](#createtabletinput).
 | ------ | ------ | ------ |
 | <a id="property-link"></a> `link` | `Pick`\<[`Link`](link.md#link), `"setInk"` \| `"onHello"` \| `"onPen"` \| `"onTouch"`\> | The link that gives the input: a `TabletLink` or a plain `Link`. |
 | <a id="property-width"></a> `width` | `number` | The width of the tablet's screen in its own pixels. |
-| <a id="property-height"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
-| <a id="property-orientation"></a> `orientation?` | \| [`Orientation`](orientation.md#orientation) \| (() => [`Orientation`](orientation.md#orientation)) | How the viewer holds the tablet. Use the same value as for the mirror. The default is `"portrait"`. If you give a function, the input follows its signals. |
+| <a id="property-height-1"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
+| <a id="property-orientation-1"></a> `orientation?` | \| [`Orientation`](orientation.md#orientation) \| (() => [`Orientation`](orientation.md#orientation)) | How the viewer holds the tablet. Use the same value as for the mirror. The default is `"portrait"`. If you give a function, the input follows its signals. |
 | <a id="property-targets"></a> `targets` | \| [`Target`](targets.md#target)\<`Id`\>[] \| (() => [`Target`](targets.md#target)\<`Id`\>[]) | The buttons of the page, in the viewer's pixels. If you give a function, the input follows its signals. When the targets change, the ink area changes also. |
 | <a id="property-slop"></a> `slop?` | `number` | The distance around a target at which a finger still taps it, in pixels. The default is 24. A finger is less accurate than the pen, so the pen has no slop. If a finger is on one target and in the slop of a different target, it taps the target that it is on. |
 | <a id="property-ontap"></a> `onTap` | (`id`: `Id`) => `void` | Gets the `id` of each target that the pen or a finger taps. |
@@ -528,8 +558,8 @@ The options of [createTabletMirror](#createtabletmirror).
 | ------ | ------ | ------ |
 | <a id="property-link-1"></a> `link` | `Pick`\<[`Link`](link.md#link), `"isConnected"` \| `"sendImage"`\> & \{ `hellos?`: () => `number`; \} | The link to the tablet: a `TabletLink` or a plain `Link`. A plain `Link` has no `hellos`, so the mirror does not see new connections. Your app must then push `"all"` after each connection. |
 | <a id="property-width-1"></a> `width` | `number` | The width of the tablet's screen in its own pixels. |
-| <a id="property-height-1"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
-| <a id="property-orientation-1"></a> `orientation?` | \| [`Orientation`](orientation.md#orientation) \| (() => [`Orientation`](orientation.md#orientation)) | How the viewer holds the tablet. The default is `"portrait"`. The page has the size `viewerSize(orientation, width, height)`, and `requestPush` takes rectangles in those pixels. If you give a function, the mirror follows its signals. When the orientation changes, push `"all"`. |
+| <a id="property-height-2"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
+| <a id="property-orientation-2"></a> `orientation?` | \| [`Orientation`](orientation.md#orientation) \| (() => [`Orientation`](orientation.md#orientation)) | How the viewer holds the tablet. The default is `"portrait"`. The page has the size `viewerSize(orientation, width, height)`, and `requestPush` takes rectangles in those pixels. If you give a function, the mirror follows its signals. When the orientation changes, push `"all"`. |
 | <a id="property-region"></a> `region?` | [`Rect`](protocol.md#rect) \| (() => [`Rect`](protocol.md#rect)) | The part of the screen that the mirror uses, in the viewer's pixels. The default is the full screen. The mirror does not send pixels outside the region. The page still has the size of the full screen, but only the part in the region is visible. If you give a function, the mirror follows its signals. When the region changes, push `"all"`. |
 | <a id="property-waveform"></a> `waveform?` | [`Waveform`](protocol.md#waveform-1) | How the tablet refreshes a push. The default is `WAVEFORM.AUTO`, in grays. `WAVEFORM.MONO` is fast, but shows only black and white. Use it for a page that has no grays. |
 | <a id="property-pushonhello"></a> `pushOnHello?` | `boolean` | Pushes `"all"` after each connection, and at the mount if the link is already up. The default is `true`. It needs a link with `hellos`. Set it to `false` if your app must draw something else first. |

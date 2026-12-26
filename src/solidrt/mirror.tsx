@@ -31,20 +31,13 @@ import { ENCODING, WAVEFORM, type Rect, type Waveform } from "../protocol.ts"
 import { clip, union } from "../rect.ts"
 import { grayParams, grayShader, graySize, readGrayZlib } from "./gray.ts"
 
-// A pixel of the tablet's screen, at its center, is (h - y, x) of the
-// viewer's turned (toViewer); the capture holds uRegion of the viewer's
-// screen (x, y, w, h).
+// The capture holds uRegion of the viewer's screen (x, y, w, h).
 const MIRROR_GRAY = glsl`
 uniform sampler2D uCapture;
-uniform vec2 uTablet;
-uniform float uLandscape;
 uniform vec4 uRegion;
 
 float grayAt(ivec2 p) {
-  vec2 c = vec2(p) + 0.5;
-  vec2 v = uLandscape > 0.5 ? vec2(uTablet.y - c.y, c.x) : c;
-  vec4 s = texture(uCapture, (v - uRegion.xy) / uRegion.zw);
-  return clamp(dot(s.rgb, vec3(0.299, 0.587, 0.114)) + (1.0 - s.a), 0.0, 1.0);
+  return grayOf(texture(uCapture, (viewerAt(p) - uRegion.xy) / uRegion.zw));
 }
 `
 
@@ -126,7 +119,7 @@ export function createTabletMirror(options: TabletMirrorOptions) {
       grayShader(MIRROR_GRAY),
       1,
       1,
-      { ...grayParams({ x: 0, y: 0, w: 4, h: 1 }), uTablet: [width, height], uLandscape: 0, uRegion: [0, 0, 1, 1] },
+      { ...grayParams({ x: 0, y: 0, w: 4, h: 1 }, { orientation: "portrait", height }), uRegion: [0, 0, 1, 1] },
       { textures: { uCapture: snapshotTexture(node) }, filter: "nearest", label: "tablet-mirror" },
     )
   })
@@ -234,7 +227,7 @@ export function createTabletMirror(options: TabletMirrorOptions) {
         let rect = rectToTablet(o, area, width, height)
         let size = graySize(rect)
         setTargetSize(target, size.width, size.height)
-        setTargetParams(target, { ...grayParams(rect), uLandscape: o === "landscape" ? 1 : 0, uRegion: [r.x, r.y, r.w, r.h] })
+        setTargetParams(target, { ...grayParams(rect, { orientation: o, height }), uRegion: [r.x, r.y, r.w, r.h] })
         // The snapshot re-rasterizes at the next paint, the pack pass after it.
         for (let i = 0; i < 2; i++) await new Promise(f => requestAnimationFrame(f))
         if (disposed) return

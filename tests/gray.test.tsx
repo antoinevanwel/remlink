@@ -1,6 +1,7 @@
 import { test, expect, type TestApp } from "@solidrt/test"
-import { createShaderTexture, glsl, readTexture, setTargetParams, setTargetSize, type TextureId } from "@solidrt/core/gpu"
-import { ENCODING, WAVEFORM, type Rect } from "../src/protocol.ts"
+import { createShaderTexture, createTexture, glsl, readTexture, setTargetParams, setTargetSize, type TextureId } from "@solidrt/core/gpu"
+import { rectToTablet, viewerSize, type Orientation } from "../src/orientation.ts"
+import { cropGray, ENCODING, rgbaToGray, rotateGrayCounterClockwise, WAVEFORM, type Rect } from "../src/protocol.ts"
 import { createTabletLink, grayParams, grayShader, graySize, sendGrayTexture, type GrayLayout, type TabletLink } from "../src/solidrt/index.ts"
 import { fakeServer, type FakeServer } from "../src/testing.ts"
 import { grayAt, images, inflate } from "./frames.ts"
@@ -117,4 +118,64 @@ test("without a link nothing is sent, and it resolves false", async app => {
   let { fake, link, texture } = await setup(app, rect)
   expect(await settled(app, sendGrayTexture(link, texture, rect))).toBe(false)
   expect(fake.sessions).toEqual([])
+})
+
+const PAGE = glsl`
+uniform sampler2D uPage;
+uniform vec2 uPageSize;
+float grayAt(ivec2 p) {
+  return grayOf(texture(uPage, viewerAt(p) / uPageSize));
+}
+`
+
+// The tablet is 8 x 12 here. The rect is the viewer's, off the origin.
+for (let [orientation, part] of [
+  ["portrait", { x: 2, y: 3, w: 4, h: 7 }],
+  ["landscape", { x: 3, y: 2, w: 7, h: 4 }],
+] as [Orientation, Rect][]) {
+  test(`${orientation}: grayOf and viewerAt make the gray that rgbaToGray and the quarter turn make`, async app => {
+    let W = 8, H = 12
+    let view = viewerSize(orientation, W, H)
+    // Premultiplied, some of it half or fully transparent.
+    let rgba = new Uint8Array(W * H * 4)
+    for (let i = 0; i < W * H; i++) {
+      let a = [255, 100, 255, 0, 255][i % 5]
+      for (let k = 0; k < 3; k++) rgba[i * 4 + k] = Math.min(a, (i * 37 + k * 50) & 255)
+      rgba[i * 4 + 3] = a
+    }
+    let gray = rgbaToGray(rgba, view.width, view.height)
+    if (orientation === "landscape") gray = rotateGrayCounterClockwise(gray, view.width, view.height)
+    let rect = rectToTablet(orientation, part, W, H)
+    expect(rect.w).toBe(4)
+    let texture!: TextureId
+    function Harness() {
+      let page = createTexture(rgba, view.width, view.height, { filter: "nearest" })
+      let size = graySize(rect)
+      let params = { ...grayParams(rect, { orientation, height: H }), uPageSize: [view.width, view.height] }
+      texture = createShaderTexture(grayShader(PAGE), size.width, size.height, params, { textures: { uPage: page }, filter: "nearest" })
+      return <view />
+    }
+    await app.mount(() => <Harness />)
+    await app.frame()
+    let got = readTexture(texture).data
+    let want = cropGray(gray, W, rect)
+    expect(got.length).toBe(want.length)
+    // The GPU may round a gray to the other side.
+    for (let i = 0; i < want.length; i++) expect(Math.abs(got[i] - want[i])).toBeLessThanOrEqual(1)
+  })
+}
+
+test("without a view, viewerAt is portrait", async app => {
+  let texture!: TextureId
+  let rect = { x: 4, y: 2, w: 4, h: 1 }
+  function Harness() {
+    let source = glsl`float grayAt(ivec2 p) { return (viewerAt(p).x + 10.0 * viewerAt(p).y) / 255.0; }`
+    texture = createShaderTexture(grayShader(source), 1, 1, grayParams(rect), { filter: "nearest" })
+    return <view />
+  }
+  await app.mount(() => <Harness />)
+  await app.frame()
+  // The centers: x + 0.5 + 10 (y + 0.5) = x + 25.5, rounded either way.
+  let got = [...readTexture(texture).data]
+  got.forEach((g, i) => expect(Math.abs(g - (4 + i + 25.5))).toBeLessThanOrEqual(0.5))
 })

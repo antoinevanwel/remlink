@@ -128,7 +128,7 @@ uniform sampler2D uVideo;
 uniform vec2 uSize;
 float grayAt(ivec2 p) {
   vec2 uv = (vec2(p) - uGrayOrigin + 0.5) / uSize; // the position in the rect
-  return dot(texture(uVideo, uv).rgb, vec3(0.299, 0.587, 0.114));
+  return grayOf(texture(uVideo, uv));
 }
 `
 let rect = { x: 0, y: 400, w: 1404, h: 1052 }
@@ -146,6 +146,37 @@ let preview = createShaderTexture(grayShader(FRAME, "plain"), rect.w, rect.h, pa
 When the rectangle changes, set the size and the params of the texture again.
 A width that is a multiple of 4 is faster, because remlink does not have to
 copy the rows.
+
+`grayShader` gives you two functions for `grayAt`:
+
+| Function | Purpose |
+|---|---|
+| `float grayOf(vec4 color)` | Returns the gray of a color. Transparent pixels become white. The color must be premultiplied. |
+| `vec2 viewerAt(ivec2 p)` | Returns the center of pixel `p` in the viewer's pixels. Use it for a landscape page. |
+
+This example sends a full landscape page that you have as RGBA pixels:
+
+```ts
+import { createShaderTexture, createTexture, glsl } from "@solidrt/core/gpu"
+import { grayParams, grayShader, graySize, sendGrayTexture } from "remlink/solidrt"
+
+const PAGE = glsl`
+uniform sampler2D uPage;
+uniform vec2 uPageSize;
+float grayAt(ivec2 p) {
+  return grayOf(texture(uPage, viewerAt(p) / uPageSize));
+}
+`
+let page = createTexture(rgba, 1872, 1404)
+let screen = { x: 0, y: 0, w: 1404, h: 1872 } // always the tablet's portrait pixels
+let size = graySize(screen)
+let params = { ...grayParams(screen, { orientation: "landscape", height: 1872 }), uPageSize: [1872, 1404] }
+let packed = createShaderTexture(grayShader(PAGE), size.width, size.height, params, { textures: { uPage: page }, filter: "nearest" })
+await sendGrayTexture(tablet, packed, screen)
+```
+
+For a part of the page, convert its rectangle with `rectToTablet` from
+`remlink/orientation`. The mirror does all these steps itself.
 
 ## Test a SolidRT app
 
