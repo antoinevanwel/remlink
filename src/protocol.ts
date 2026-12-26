@@ -408,6 +408,9 @@ export function encodePing(): Uint8Array {
 /**
  * Converts premultiplied RGBA (8 bits for each channel) to 8-bit gray, on a
  * white background. It uses the Rec. 601 luma.
+ *
+ * For an app built with SolidRT, `remlink/solidrt` has faster alternatives that
+ * use the GPU: `createTabletMirror`, and `grayShader` with `sendGrayTexture`.
  */
 export function rgbaToGray(rgba: Uint8Array, width: number, height: number): Uint8Array<ArrayBuffer> {
   let out = new Uint8Array(width * height)
@@ -439,6 +442,9 @@ export function cropGray<B extends ArrayBufferLike>(gray: Uint8Array<B>, width: 
  * Turns a gray image a quarter turn counterclockwise. A `width` x `height`
  * image becomes `height` x `width`. Use it to turn a landscape page to the
  * tablet's portrait pixels.
+ *
+ * For an app built with SolidRT, `remlink/solidrt` has faster alternatives that
+ * use the GPU: `createTabletMirror`, and `grayShader` with `sendGrayTexture`.
  */
 export function rotateGrayCounterClockwise(gray: Uint8Array, width: number, height: number): Uint8Array<ArrayBuffer> {
   let out = new Uint8Array(width * height)

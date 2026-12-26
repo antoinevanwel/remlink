@@ -178,6 +178,14 @@ await sendGrayTexture(tablet, packed, screen)
 For a part of the page, convert its rectangle with `rectToTablet` from
 `remlink/orientation`. The mirror does all these steps itself.
 
+> [!TIP]
+> The mirror and `grayShader` do the same work as
+> [`grayZlib`](api/gray-zlib.md#grayzlib),
+> [`rgbaToGray`](api/protocol.md#rgbatogray) and
+> [`rotateGrayCounterClockwise`](api/protocol.md#rotategraycounterclockwise), but
+> on the GPU. Use them in a SolidRT app. The three functions are for apps without
+> SolidRT. In SolidRT, they take approximately 0.5 s for a full page.
+
 ## Test a SolidRT app
 
 Give `fakeServer().spawn` to `createTabletLink`. In `sol test`, the time of the

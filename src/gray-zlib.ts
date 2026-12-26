@@ -5,8 +5,8 @@
 
 // Page pixels -> the IMAGE payload: premultiplied RGBA8 -> 8-bit gray ->
 // zlib (RFC 1950), or gray already at hand -> zlib (deflate). A full page is
-// 2.6 million pixels, a few hundred ms of JS, so a program with a UI may want
-// to run it in a worker.
+// 2.6 million pixels: 10 to 20 ms with a JIT compiler (Bun, Node), but more
+// than 0.5 s without one (SolidRT), where the GPU does it (solidrt/gray.ts).
 
 import { rgbaToGray, rotateGrayCounterClockwise } from "./protocol.ts"
 import type { Orientation } from "./orientation.ts"
@@ -19,6 +19,9 @@ import type { Orientation } from "./orientation.ts"
  * turns them to the tablet's portrait pixels. The image is then `height` x
  * `width`. For `orientation`, `true` is the same as `"landscape"`, and `false`
  * is the same as `"portrait"`.
+ *
+ * For an app built with SolidRT, `remlink/solidrt` has faster alternatives that
+ * use the GPU: `createTabletMirror`, and `grayShader` with `sendGrayTexture`.
  */
 export async function grayZlib(rgba: Uint8Array, width: number, height: number, orientation: Orientation | boolean = "portrait"): Promise<Uint8Array> {
   let gray = rgbaToGray(rgba, width, height)

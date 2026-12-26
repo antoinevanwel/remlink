@@ -125,6 +125,9 @@ function rgbaToGray(
 Converts premultiplied RGBA (8 bits for each channel) to 8-bit gray, on a
 white background. It uses the Rec. 601 luma.
 
+For an app built with SolidRT, `remlink/solidrt` has faster alternatives that
+use the GPU: `createTabletMirror`, and `grayShader` with `sendGrayTexture`.
+
 #### Parameters
 
 | Parameter | Type |
@@ -188,6 +191,9 @@ function rotateGrayCounterClockwise(
 Turns a gray image a quarter turn counterclockwise. A `width` x `height`
 image becomes `height` x `width`. Use it to turn a landscape page to the
 tablet's portrait pixels.
+
+For an app built with SolidRT, `remlink/solidrt` has faster alternatives that
+use the GPU: `createTabletMirror`, and `grayShader` with `sendGrayTexture`.
 
 #### Parameters
 
