@@ -30,7 +30,7 @@ the tablet's own UI comes back.
 
 - A reMarkable 2.
 - SSH access to the tablet with a key. remlink cannot type a password.
-- Bun, Deno, Node 22.18 or later, or a different runtime with the standard web
+- Bun, Node 22.18 or later, or a different runtime with the standard web
   APIs (`Uint8Array`, `CompressionStream`, web streams).
 
 The package contains TypeScript sources and has no build step. Your runtime or
