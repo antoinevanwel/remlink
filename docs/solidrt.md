@@ -1,7 +1,7 @@
 # Use remlink with SolidRT
 
-`remlink/solidrt` connects a SolidRT (`@solidrt/core`) app to the tablet. It
-gives you these parts:
+`remlink/solidrt` connects an app built with SolidRT (`@solidrt/core`) to the
+tablet. It gives you these parts:
 
 - A link with signals for its status.
 - A mirror that shows a part of your component tree on the tablet.

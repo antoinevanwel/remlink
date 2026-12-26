@@ -320,7 +320,7 @@ See [`remlink/testing`](docs/api/testing.md#fakeserveroptions) for the options.
 
 ## SolidRT
 
-For an app that uses SolidRT (`@solidrt/core`), `remlink/solidrt` shows a part
+For an app built with SolidRT (`@solidrt/core`), `remlink/solidrt` shows a part
 of your component tree on the tablet. It also connects the pen and touch input
 to your page. [docs/solidrt.md](docs/solidrt.md) tells how to use it.
 
@@ -340,7 +340,7 @@ Import each module by its own path. There is no `remlink` root module.
 | [`remlink/rect`](docs/api/rect.md) | Calculate with rectangles. |
 | [`remlink/orientation`](docs/api/orientation.md) | Convert between portrait and landscape. |
 | [`remlink/testing`](docs/api/testing.md) | Test without a tablet. |
-| [`remlink/solidrt`](docs/api/solidrt.md) | Use remlink in a SolidRT app. |
+| [`remlink/solidrt`](docs/api/solidrt.md) | Use remlink in an app built with SolidRT. |
 
 [docs/protocol.md](docs/protocol.md) describes the protocol between the computer
 and the server.
