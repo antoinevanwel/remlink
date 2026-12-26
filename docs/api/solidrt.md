@@ -364,6 +364,79 @@ When it changes, call `requestPush` with the area that changed.
 | `idle()` | () => `Promise`\<`void`\> | Waits until no push is in progress. Use it to draw after the mirror. |
 | `Capture()` | (`props`: \{ `children`: `Element`; \}) => `Element` | The component that contains the page. Mount it one time, below a parent with layout such as `<view>`. Areas without content are white. |
 
+***
+
+### sendPixels()
+
+```ts
+function sendPixels(
+   link: Pick<Link, "status" | "sendImage">, 
+   pixels: Pixels, 
+   rect: Rect, 
+   options?: SendOptions
+): Promise<boolean>;
+```
+
+Sends an image in memory to `rect` on the tablet's screen, for example a
+decoded picture. The function scales the image to `rect` and converts it to
+gray on the GPU. Transparent pixels become white.
+
+`pixels` is premultiplied RGBA, 8 bits for each channel. `rect` is in the
+viewer's pixels. The function does not send the part of `rect` that is
+outside the screen.
+
+Resolves to `true` when the tablet has drawn the image, or when no part of
+`rect` is on the screen. Resolves to `false` when there is no link or when
+the link drops. In that case, send the image again later. You can call it
+from event handlers and callbacks.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `link` | `Pick`\<[`Link`](link.md#link), `"status"` \| `"sendImage"`\> |
+| `pixels` | [`Pixels`](pixels.md#pixels) |
+| `rect` | [`Rect`](protocol.md#rect) |
+| `options?` | [`SendOptions`](#sendoptions) |
+
+#### Returns
+
+`Promise`\<`boolean`\>
+
+***
+
+### sendTexture()
+
+```ts
+function sendTexture(
+   link: Pick<Link, "status" | "sendImage">, 
+   texture: TextureId, 
+   rect: Rect, 
+   options?: SendOptions
+): Promise<boolean>;
+```
+
+Sends a texture to `rect` on the tablet's screen, for example a video frame.
+It sends the texture as it is at the call. For the other rules, see
+[sendPixels](#sendpixels).
+
+For video, wait for the result before you send the next frame. If the
+texture is larger than `rect`, create it with `mipmap: true` for a smoother
+image.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `link` | `Pick`\<[`Link`](link.md#link), `"status"` \| `"sendImage"`\> |
+| `texture` | `TextureId` |
+| `rect` | [`Rect`](protocol.md#rect) |
+| `options?` | [`SendOptions`](#sendoptions) |
+
+#### Returns
+
+`Promise`\<`boolean`\>
+
 ## References
 
 ### USB\_HOST
@@ -573,3 +646,23 @@ type TabletMirror = ReturnType<typeof createTabletMirror>;
 ```
 
 The mirror that [createTabletMirror](#createtabletmirror) makes.
+
+***
+
+### SendOptions
+
+```ts
+type SendOptions = {
+  orientation?: Orientation;
+  waveform?: Waveform;
+};
+```
+
+The options of [sendPixels](#sendpixels) and [sendTexture](#sendtexture).
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-orientation-3"></a> `orientation?` | [`Orientation`](orientation.md#orientation) | How the viewer holds the tablet. The default is `"portrait"`. |
+| <a id="property-waveform-1"></a> `waveform?` | [`Waveform`](protocol.md#waveform-1) | How the tablet refreshes the area. The default is `WAVEFORM.AUTO`, in grays. For video, use `WAVEFORM.ANIMATION`, which is fast but shows only black and white. |

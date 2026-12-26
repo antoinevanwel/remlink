@@ -20,8 +20,8 @@ import type { Orientation } from "./orientation.ts"
  * `width`. For `orientation`, `true` is the same as `"landscape"`, and `false`
  * is the same as `"portrait"`.
  *
- * For an app built with SolidRT, `remlink/solidrt` has faster alternatives that
- * use the GPU: `createTabletMirror`, and `grayShader` with `sendGrayTexture`.
+ * For an app built with SolidRT, `sendPixels` from `remlink/solidrt` is faster.
+ * It does this work on the GPU.
  */
 export async function grayZlib(rgba: Uint8Array, width: number, height: number, orientation: Orientation | boolean = "portrait"): Promise<Uint8Array> {
   let gray = rgbaToGray(rgba, width, height)

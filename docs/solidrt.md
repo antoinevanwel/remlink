@@ -7,7 +7,8 @@ tablet. It gives you these parts:
 - A mirror that shows a part of your component tree on the tablet.
 - The pen strokes, for your own page.
 - The pen and touch input, for a page with ink and buttons.
-- Shader functions that make gray images on the GPU.
+- Functions that send an image or a video frame.
+- For special effects, functions for your own shader.
 
 To install remlink and the server, first do steps 1 to 3 of the
 [quick start](../README.md#quick-start). The [API reference](api/solidrt.md)
@@ -18,8 +19,9 @@ describes all functions and options.
 - [Requirements](#requirements)
 - [Show a page on the tablet](#show-a-page-on-the-tablet)
 - [Use the pen and touch input](#use-the-pen-and-touch-input)
-- [Send your own shader](#send-your-own-shader)
+- [Send an image or a video frame](#send-an-image-or-a-video-frame)
 - [Test a SolidRT app](#test-a-solidrt-app)
+- [Advanced: your own shader](#advanced-your-own-shader)
 
 ## Requirements
 
@@ -112,11 +114,47 @@ For a page without buttons, or with its own routing, use
 [`createTabletInk`](api/solidrt.md#createtabletink) instead. Give it the ink samples
 yourself. For a landscape page, first convert them with `penToViewer`.
 
-## Send your own shader
+## Send an image or a video frame
 
-Use a shader for content that is not a component, such as a video frame. Write
-a function `float grayAt(ivec2 p)`. It returns the gray at pixel `p` of the
-tablet, from 0 (black) to 1 (white).
+The mirror shows components. Use `sendPixels` for an image that you have in
+memory, and `sendTexture` for a texture, such as a video frame:
+
+```ts
+import { WAVEFORM } from "remlink/protocol"
+import { sendPixels, sendTexture } from "remlink/solidrt"
+
+let rect = { x: 100, y: 200, w: 800, h: 600 }
+await sendPixels(tablet, { data: rgba, width: 1600, height: 1200 }, rect, { orientation: "landscape" })
+await sendTexture(tablet, video, rect, { waveform: WAVEFORM.ANIMATION })
+```
+
+- The functions scale the content to `rect` and convert it to gray.
+- `rect` is in the viewer's pixels, as for the mirror.
+- The colors must be premultiplied. Transparent pixels become white.
+- The promise resolves to `true` when the tablet has drawn the image. Wait for
+  it before you send the next video frame.
+- The promise resolves to `false` when there is no link or when the link drops.
+  In that case, send the image again later.
+- You can call the functions from event handlers and callbacks.
+- If the mirror has the same area, its next push there removes the image. Give
+  the mirror a `region` without the image.
+
+> [!TIP]
+> `sendPixels` does the work of [`grayZlib`](api/gray-zlib.md#grayzlib) on the
+> GPU. `grayZlib` is for apps without SolidRT. In SolidRT, it takes
+> approximately 0.5 s for a full page.
+
+## Test a SolidRT app
+
+Give `fakeServer().spawn` to `createTabletLink`. In `sol test`, the time of the
+samples follows `app.advance(ms)`.
+
+## Advanced: your own shader
+
+Most apps do not need this section. Use your own shader for a special effect,
+such as a dither pattern or a pencil sketch. Write a function
+`float grayAt(ivec2 p)`. It returns the gray at pixel `p` of the tablet, from 0
+(black) to 1 (white). This example shows a video in black and white only:
 
 ```ts
 import { createShaderTexture, glsl } from "@solidrt/core/gpu"
@@ -128,7 +166,7 @@ uniform sampler2D uVideo;
 uniform vec2 uSize;
 float grayAt(ivec2 p) {
   vec2 uv = (vec2(p) - uGrayOrigin + 0.5) / uSize; // the position in the rect
-  return grayOf(texture(uVideo, uv));
+  return grayOf(texture(uVideo, uv)) > 0.5 ? 1.0 : 0.0;
 }
 `
 let rect = { x: 0, y: 400, w: 1404, h: 1052 }
@@ -154,39 +192,13 @@ copy the rows.
 | `float grayOf(vec4 color)` | Returns the gray of a color. Transparent pixels become white. The color must be premultiplied. |
 | `vec2 viewerAt(ivec2 p)` | Returns the center of pixel `p` in the viewer's pixels. Use it for a landscape page. |
 
-This example sends a full landscape page that you have as RGBA pixels:
+For a landscape page, give the orientation and the height of the tablet to
+`grayParams`. The rectangle is always in the tablet's portrait pixels:
 
 ```ts
-import { createShaderTexture, createTexture, glsl } from "@solidrt/core/gpu"
-import { grayParams, grayShader, graySize, sendGrayTexture } from "remlink/solidrt"
+import { rectToTablet } from "remlink/orientation"
+import { grayParams } from "remlink/solidrt"
 
-const PAGE = glsl`
-uniform sampler2D uPage;
-uniform vec2 uPageSize;
-float grayAt(ivec2 p) {
-  return grayOf(texture(uPage, viewerAt(p) / uPageSize));
-}
-`
-let page = createTexture(rgba, 1872, 1404)
-let screen = { x: 0, y: 0, w: 1404, h: 1872 } // always the tablet's portrait pixels
-let size = graySize(screen)
-let params = { ...grayParams(screen, { orientation: "landscape", height: 1872 }), uPageSize: [1872, 1404] }
-let packed = createShaderTexture(grayShader(PAGE), size.width, size.height, params, { textures: { uPage: page }, filter: "nearest" })
-await sendGrayTexture(tablet, packed, screen)
+let area = rectToTablet("landscape", { x: 0, y: 0, w: 1872, h: 700 }, 1404, 1872)
+let turned = grayParams(area, { orientation: "landscape", height: 1872 })
 ```
-
-For a part of the page, convert its rectangle with `rectToTablet` from
-`remlink/orientation`. The mirror does all these steps itself.
-
-> [!TIP]
-> The mirror and `grayShader` do the same work as
-> [`grayZlib`](api/gray-zlib.md#grayzlib),
-> [`rgbaToGray`](api/protocol.md#rgbatogray) and
-> [`rotateGrayCounterClockwise`](api/protocol.md#rotategraycounterclockwise), but
-> on the GPU. Use them in a SolidRT app. The three functions are for apps without
-> SolidRT. In SolidRT, they take approximately 0.5 s for a full page.
-
-## Test a SolidRT app
-
-Give `fakeServer().spawn` to `createTabletLink`. In `sol test`, the time of the
-samples follows `app.advance(ms)`.
