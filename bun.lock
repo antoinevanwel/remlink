@@ -5,14 +5,22 @@
     "": {
       "name": "remlink",
       "devDependencies": {
-        "@solidrt/cli": "0.0.98",
-        "@solidrt/core": "0.0.98",
-        "@solidrt/flux-types": "0.0.98",
-        "@solidrt/test": "0.0.98",
+        "@solidrt/cli": "0.0.99",
+        "@solidrt/core": "0.0.99",
+        "@solidrt/flux-types": "0.0.99",
+        "@solidrt/test": "0.0.99",
         "@types/bun": "^1.3.0",
-        "solid-js": "2.0.1",
+        "solid-js": "2.0.6",
         "typescript": "^7",
       },
+      "peerDependencies": {
+        "@solidrt/core": ">=0.0.99 <0.1.0",
+        "solid-js": "^2.0.6",
+      },
+      "optionalPeers": [
+        "@solidrt/core",
+        "solid-js",
+      ],
     },
   },
   "packages": {
@@ -92,27 +100,25 @@
 
     "@modelcontextprotocol/sdk": ["@modelcontextprotocol/sdk@1.32.3", "", { "dependencies": { "@hono/node-server": "^1.19.9 || ^2.0.5", "ajv": "^8.17.1", "ajv-formats": "^3.0.1", "content-type": "^1.0.5", "cors": "^2.8.5", "cross-spawn": "^7.0.5", "eventsource": "^3.0.2", "eventsource-parser": "^3.0.0", "express": "^5.2.1", "express-rate-limit": "^8.2.1", "hono": "^4.11.4", "jose": "^6.1.3", "json-schema-typed": "^8.0.2", "pkce-challenge": "^5.0.0", "raw-body": "^3.0.0", "zod": "^3.25 || ^4.0", "zod-to-json-schema": "^3.25.1" }, "peerDependencies": { "@cfworker/json-schema": "^4.1.1" }, "optionalPeers": ["@cfworker/json-schema"] }, "sha512-S6tReHTa9RR8WYYnofFPnLG4nqKWAQV6Oso4565HRMaPf0UwwMnfjM1SM+7wwVWhnleXTxuf0C1C6CAqUjE90w=="],
 
-    "@solidjs/babel-plugin": ["@solidjs/babel-plugin@2.0.1", "", { "dependencies": { "@babel/helper-module-imports": "7.18.6", "@babel/plugin-syntax-jsx": "^7.18.6", "@babel/types": "^7.20.7", "html-entities": "2.3.3", "parse5": "^7.1.2" }, "peerDependencies": { "@babel/core": "^7.20.12 || ^8.0.0", "@tsrx/core": "0.1.63" }, "optionalPeers": ["@tsrx/core"] }, "sha512-nRdsonbNA/pBystavNvibuzb6jNH8072hcGMaFT4DopiUBrDwlrXjJ7cNglE7dp03OfnhqdP0Dg5GKtYRUtU8g=="],
+    "@solidjs/babel-plugin": ["@solidjs/babel-plugin@2.0.5", "", { "dependencies": { "@babel/helper-module-imports": "7.18.6", "@babel/plugin-syntax-jsx": "^7.18.6", "@babel/types": "^7.20.7", "html-entities": "2.3.3", "parse5": "^7.1.2" }, "peerDependencies": { "@babel/core": "^7.20.12 || ^8.0.0", "@tsrx/core": "0.1.63" }, "optionalPeers": ["@tsrx/core"] }, "sha512-KM1UmWsJJI+1ldYPsJpbrxyUEf7VlUUjflx93Gzqqo+Y+FReNsVzg/5I5sI3rPe5zILKhC3GpS/JJZxsXHG98g=="],
 
-    "@solidjs/signals": ["@solidjs/signals@2.0.1", "", {}, "sha512-nTdIk7UgGLwATg0wCT/wH/G62aWYjGol2AnqdrN4qVyV7snYTnYoesgJ/G7xRkO34mAr3tayt0cu1+k/dt0lmA=="],
+    "@solidjs/signals": ["@solidjs/signals@2.0.6", "", {}, "sha512-AY8ZIcCPLAuS0MBX0QhDUtZmrah6rvfqIoUYoepDhugQG2IcCJ/qLpmwl+6uilF9K6Rn4ZT1OMqtq1ucgqJ2Dg=="],
 
-    "@solidjs/universal": ["@solidjs/universal@2.0.1", "", { "peerDependencies": { "solid-js": "^2.0.1" } }, "sha512-bokfZ7zVjvzGHLibwa3ozQ6ApsiXDuzrlRndDn5uHbGQ98f7XcIErW4BzPH4Lj1YlOLHQc8zhcWp9shxmyUe4A=="],
+    "@solidjs/universal": ["@solidjs/universal@2.0.6", "", { "peerDependencies": { "solid-js": "^2.0.6" } }, "sha512-AEx/Qw1EFj1PDBmF0vBw8EEApCNtrZxaaVXfIjDFn1Q9CY3WixzXm5zO0zeSuH2rzq2SpNZ/LaiGafOpFlYJSg=="],
 
-    "@solidrt/cli": ["@solidrt/cli@0.0.98", "", { "dependencies": { "@babel/core": "^7.0.0", "@babel/plugin-syntax-jsx": "^7.0.0", "@babel/preset-typescript": "^7.0.0", "@clack/prompts": "^1.7.0", "@jridgewell/remapping": "^2.3.0", "@jridgewell/trace-mapping": "^0.3.25", "@modelcontextprotocol/sdk": "^1.29.0", "@solidjs/babel-plugin": "2.0.1", "bonjour-service": "^1.4.0", "qrcode-generator": "^2.0.4", "zod": "^4.4.3" }, "optionalDependencies": { "@solidrt/darwin-arm64": "0.0.98", "@solidrt/linux-arm64-gnu": "0.0.98", "@solidrt/linux-x64-gnu": "0.0.98", "@solidrt/win32-x64-msvc": "0.0.98" }, "peerDependencies": { "typescript": "^7" }, "bin": { "sol": "bin/sol" } }, "sha512-jJp5keeqnKBijozR3C4cf9crfE92mCMYUbQt123Zczlw5ogBIx58IOjeGbEvjvRCyfREeK8Um2kaTPKD97fndA=="],
+    "@solidrt/cli": ["@solidrt/cli@0.0.99", "", { "dependencies": { "@babel/core": "^7.29.21", "@babel/plugin-syntax-jsx": "^7.29.17", "@babel/preset-typescript": "^7.29.17", "@clack/prompts": "^1.9.0", "@jridgewell/remapping": "^2.3.0", "@jridgewell/trace-mapping": "^0.3.25", "@modelcontextprotocol/sdk": "^1.32.3", "@solidjs/babel-plugin": "2.0.5", "bonjour-service": "^1.4.0", "qrcode-generator": "^2.0.4", "zod": "^4.6.7" }, "optionalDependencies": { "@solidrt/darwin-arm64": "0.0.99", "@solidrt/linux-arm64-gnu": "0.0.99", "@solidrt/linux-x64-gnu": "0.0.99", "@solidrt/win32-x64-msvc": "0.0.99" }, "peerDependencies": { "typescript": "^7.1.2" }, "bin": { "sol": "bin/sol" } }, "sha512-JHQoI92EhhLoLMyoT00eY8PfQHtU3XkmxOhcaDv/8DeNz/ECES6JOrt0WGQ6Qm9kFL6kygfK+ZW6ehCYks3mew=="],
 
-    "@solidrt/core": ["@solidrt/core@0.0.98", "", { "peerDependencies": { "@solidjs/signals": "2.0.1", "@solidjs/universal": "2.0.1", "solid-js": "2.0.1" } }, "sha512-BCleDVJ12KfmJpvYSGnCsU+i6truCP9uds0H/PcxKWEwFNU3fQfOr6djZTQauCt/fpbM+iL6pLUahMKhMS8eNA=="],
+    "@solidrt/core": ["@solidrt/core@0.0.99", "", { "peerDependencies": { "@solidjs/signals": "2.0.6", "@solidjs/universal": "2.0.6", "solid-js": "2.0.6" } }, "sha512-aDSqtMhWSf9PD6p4h29C0Gm6OsNeTT/Kjeg34EBeSl7Dc6DrTKjmqjkvAfprjBALP7RI9WozcPUriEUacztj3A=="],
 
-    "@solidrt/darwin-arm64": ["@solidrt/darwin-arm64@0.0.98", "", { "os": "darwin", "cpu": "arm64" }, "sha512-DAs1AE2uASxxWNW3Ch1ayu25bRcfsb1A1desFOQBwAjNQYzWWrFLxIjCUPRfSykEMOdaqsApuYV+TPfa4QObRA=="],
+    "@solidrt/flux-types": ["@solidrt/flux-types@0.0.99", "", {}, "sha512-PE1UYRnwe5wCfEAs4fW+WwDVtiTwKhKDB2GxEl5UFmryxRSobf1RvYIRpmYD75/TAgRpTYb0EQsJqJdAROO64g=="],
 
-    "@solidrt/flux-types": ["@solidrt/flux-types@0.0.98", "", {}, "sha512-TkJKl7CgPKBgOpUheo02JMd18UrTc+Ut72v7y/UV99Jdoqazn42e5FGVkvjBhudj+ex6DYtuSG7wrWPsHhwrcg=="],
+    "@solidrt/linux-arm64-gnu": ["@solidrt/linux-arm64-gnu@0.0.99", "", { "os": "linux", "cpu": "arm64" }, "sha512-grLVCExtzOU79ZRyeSV/K2HmMbxrtBky2Csdji1aZyvwD5fvvGsc0Jb2Oq4sh4AXkSXAPg5Ixuz+DPwOndXIjg=="],
 
-    "@solidrt/linux-arm64-gnu": ["@solidrt/linux-arm64-gnu@0.0.98", "", { "os": "linux", "cpu": "arm64" }, "sha512-q0ppyZPbugR5UNl0alj/eGFOfS95isZFbfZ133nrec0h9whvC/MVlcIe6YkAcqB5b1KsfccQH4BjFZdE8sMCOA=="],
+    "@solidrt/linux-x64-gnu": ["@solidrt/linux-x64-gnu@0.0.99", "", { "os": "linux", "cpu": "x64" }, "sha512-cF8uBcwayeVBMWnXJSLiUN4mwq7Mr4eegbUkL2qTtGBpz+uj27QJtC2g/zVoaNUW3hzSQTcu4kmv/vrquqOQwQ=="],
 
-    "@solidrt/linux-x64-gnu": ["@solidrt/linux-x64-gnu@0.0.98", "", { "os": "linux", "cpu": "x64" }, "sha512-MsnZQJSCM0zYYpbSj1h4JDPTn38YTqnGkmRKJ5HJmruDmHphMIPiA19SN5LrZxufh0IgV6zbDpD8ZODiWK/1pA=="],
+    "@solidrt/test": ["@solidrt/test@0.0.99", "", { "peerDependencies": { "@solidrt/core": "0.0.99" } }, "sha512-zoqVA4kAXz7hund3mh3V7d96kGksKGVXHynJZOb4Uxns11fUTWcHEE8CKn/nnNOkXvsBADuAjq8WwBqyyRrkmw=="],
 
-    "@solidrt/test": ["@solidrt/test@0.0.98", "", { "peerDependencies": { "@solidrt/core": "0.0.98" } }, "sha512-S2qCO0ndAUh63BldfKfJbF9T8ys0hzgc99gWZbCnuEWtCrR5X/nDoeUBdFrE3Tzha8Lu7WS4MJQAT7CoN3nXLQ=="],
-
-    "@solidrt/win32-x64-msvc": ["@solidrt/win32-x64-msvc@0.0.98", "", { "os": "win32", "cpu": "x64" }, "sha512-QOx/IVcx68KZoPDtznUPlirw+EXEgVkMBsVK8pDZqq/m0ovFCjFMpi7gq3gif4eJB+N+SVnU9lXVNNEQ1CZvzw=="],
+    "@solidrt/win32-x64-msvc": ["@solidrt/win32-x64-msvc@0.0.99", "", { "os": "win32", "cpu": "x64" }, "sha512-uICshOL7KIvkIUQaNSUaSZGmTnAdAtbX1XFsTFzuujAc0wbSs/altjtaYADOPzMzbkKVdL9pxAF+LOICc4jGaQ=="],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
@@ -374,7 +380,7 @@
 
     "sisteransi": ["sisteransi@2.0.1", "", {}, "sha512-Xeg0ma58PRiVJnAZKotI4Re8LKcjRIvle3ynYviPguyb7NVYgMqnhCf0zQxxkKj26vxL0ZPsC9cicDyRDeZbwA=="],
 
-    "solid-js": ["solid-js@2.0.1", "", { "dependencies": { "@solidjs/signals": "^2.0.1", "seroval": "^1.8.0", "seroval-plugins": "^1.8.0" } }, "sha512-5bBwRCblIZ672y2H2aB5KIOfeP/N+acx1YoCjNCWYFc4ZI/Y7y7n/6N1kei8AgWmcJJQ1m5SV90rs3V8CPAnYQ=="],
+    "solid-js": ["solid-js@2.0.6", "", { "dependencies": { "@solidjs/signals": "^2.0.6", "seroval": "^1.8.0", "seroval-plugins": "^1.8.0" } }, "sha512-DhF2/EuNONgW5WLzfqnNC6mdCD5ubSjBZjnj1SW5/8U+B+pPRL6jg6pv82uJHRjtyOT05otgF1vzai9SHk6Lxg=="],
 
     "statuses": ["statuses@2.0.2", "", {}, "sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw=="],
 

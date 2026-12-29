@@ -10,8 +10,12 @@ import { createSignal, onSettled } from "solid-js"
 import { command, which } from "flux:subprocess"
 import { createLink, type LinkOptions, type LinkStatus, type ServerProcess, type Spawn, type SpawnTarget } from "../link.ts"
 
-/** Starts a session on the tablet with the `ssh` on the PATH. */
-export function spawnSsh(target: SpawnTarget): ServerProcess {
+/**
+ * Starts a session on the tablet with the `ssh` program on the PATH. It uses
+ * `~/.ssh/config` and the keys of the user. iOS and Android do not have this
+ * program: use {@link spawnSsh} there.
+ */
+export function spawnSshProgram(target: SpawnTarget): ServerProcess {
   let ssh = which("ssh")
   if (!ssh) throw new Error("ssh not found on PATH")
   return command(ssh, target.sshArgs).spawn()
@@ -20,8 +24,9 @@ export function spawnSsh(target: SpawnTarget): ServerProcess {
 /** The options of {@link createTabletLink}. */
 export type TabletLinkOptions = Omit<LinkOptions, "spawn"> & {
   /**
-   * Starts a session. The default is {@link spawnSsh}. In tests, use the
-   * `spawn` of `fakeServer()`.
+   * Starts a session. The default is {@link spawnSshProgram}. On iOS and
+   * Android, use {@link spawnSsh}. In tests, use the `spawn` of
+   * `fakeServer()`.
    */
   spawn?: Spawn
 }
@@ -41,7 +46,7 @@ export type TabletLink = ReturnType<typeof createTabletLink>
  * list`.
  */
 export function createTabletLink(options: TabletLinkOptions) {
-  let link = createLink({ ...options, spawn: options.spawn ?? spawnSsh })
+  let link = createLink({ ...options, spawn: options.spawn ?? spawnSshProgram })
   let [status, setStatus] = createSignal<LinkStatus>(link.status())
   let [hellos, setHellos] = createSignal(0)
   link.onStatus(setStatus)

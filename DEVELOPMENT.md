@@ -59,6 +59,8 @@ bun run docs:api        # write docs/api/ again
   `device/src/protocol.h` together.
 - Use only TypeScript that a runtime can strip. Do not use enums, namespaces or
   parameter properties. `bun run check` finds them.
+- `tests/ssh.test.tsx` needs `sshd` (OpenSSH) on the computer. Each test starts
+  its own server on a free local port.
 - The root `tsconfig.json` does not include `src/solidrt/` and `tests/`.
   `tests/tsconfig.json` includes them.
 

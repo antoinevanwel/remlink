@@ -67,6 +67,19 @@ test("a host that cannot be started falls through to the next one", async () => 
   await tick()
 })
 
+test("a file that ssh itself does not find is not a missing server", async () => {
+  let tablet = fakeServer({ greet: false })
+  let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
+  link.connect()
+  let session = await tablet.waitForSession()
+  session.log("key: No such file or directory\n")
+  await tick()
+  session.exit(255)
+  await tick()
+  expect(link.status()).toEqual({ state: "error", message: "tablet: key: No such file or directory" })
+  link.dispose()
+})
+
 test("an unreachable host falls through too, as ssh fails on it", async () => {
   let tablet = fakeServer({ reachable: host => host === "wifi" })
   let link = createLink({ hosts: () => ["usb", "wifi"], spawn: tablet.spawn, log: () => {} })

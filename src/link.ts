@@ -268,8 +268,10 @@ export function createLink(options: LinkOptions) {
     for (let resolve of mine.acks.values()) resolve(false)
     mine.acks.clear()
     if (gotHello) return { connected: true }
+    // 255 is a failure of ssh itself: a name or a key file it did not find is
+    // not a missing server.
     let error =
-      exit.code === 127 || /No such file|not found/.test(lastLine)
+      exit.code === 127 || (exit.code !== 255 && /No such file|not found/.test(lastLine))
         ? `remlink server not installed on the tablet${options.installHint ? `: ${options.installHint}` : ""}`
         : failure || lastLine || `ssh exited with ${exit.code ?? exit.signal}`
     return { connected: false, error: `${host}: ${error}` }

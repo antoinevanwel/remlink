@@ -257,13 +257,15 @@ component unmounts, the link keeps the last ink area.
 
 ***
 
-### spawnSsh()
+### spawnSshProgram()
 
 ```ts
-function spawnSsh(target: SpawnTarget): ServerProcess;
+function spawnSshProgram(target: SpawnTarget): ServerProcess;
 ```
 
-Starts a session on the tablet with the `ssh` on the PATH.
+Starts a session on the tablet with the `ssh` program on the PATH. It uses
+`~/.ssh/config` and the keys of the user. iOS and Android do not have this
+program: use [spawnSsh](#spawnssh) there.
 
 #### Parameters
 
@@ -437,6 +439,36 @@ image.
 
 `Promise`\<`boolean`\>
 
+***
+
+### spawnSsh()
+
+```ts
+function spawnSsh(options: 
+  | SshOptions
+  | ((host: string) => SshOptions | Promise<SshOptions>)): Spawn;
+```
+
+Starts sessions with `flux:ssh`, the SSH client of the SolidRT runtime. The
+app does not need an `ssh` program, so it can also connect on iOS and
+Android. Give the result to [createTabletLink](#createtabletlink) as `spawn`.
+
+`~/.ssh/config` has no effect. A host is `user@address` or `address`. The
+default user is `root`.
+
+Give a function to read the options at each connection, for example from
+files.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | \| [`SshOptions`](#sshoptions) \| ((`host`: `string`) => [`SshOptions`](#sshoptions) \| `Promise`\<[`SshOptions`](#sshoptions)\>) |
+
+#### Returns
+
+[`Spawn`](link.md#spawn)
+
 ## References
 
 ### USB\_HOST
@@ -592,7 +624,7 @@ The options of [createTabletLink](#createtabletlink).
 
 | Name | Type | Description |
 | ------ | ------ | ------ |
-| `spawn?` | [`Spawn`](link.md#spawn) | Starts a session. The default is [spawnSsh](#spawnssh). In tests, use the `spawn` of `fakeServer()`. |
+| `spawn?` | [`Spawn`](link.md#spawn) | Starts a session. The default is [spawnSshProgram](#spawnsshprogram). On iOS and Android, use [spawnSsh](#spawnssh). In tests, use the `spawn` of `fakeServer()`. |
 
 ***
 
@@ -666,3 +698,31 @@ The options of [sendPixels](#sendpixels) and [sendTexture](#sendtexture).
 | ------ | ------ | ------ |
 | <a id="property-orientation-3"></a> `orientation?` | [`Orientation`](orientation.md#orientation) | How the viewer holds the tablet. The default is `"portrait"`. |
 | <a id="property-waveform-1"></a> `waveform?` | [`Waveform`](protocol.md#waveform-1) | How the tablet refreshes the area. The default is `WAVEFORM.AUTO`, in grays. For video, use `WAVEFORM.ANIMATION`, which is fast but shows only black and white. |
+
+***
+
+### SshOptions
+
+```ts
+type SshOptions = {
+  auth: Auth | Auth[];
+  hostKey:   | HostKeyPin
+     | HostKeyPin[]
+     | ((key: HostKey) => boolean | Promise<boolean>);
+  port?: number;
+  timeoutMs?: number;
+  algorithms?: Partial<AlgorithmLists>;
+};
+```
+
+The options of [spawnSsh](#spawnssh).
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-auth"></a> `auth` | `Auth` \| `Auth`[] | How the app logs in: usually `{ privateKey }`, with the text of the key. |
+| <a id="property-hostkey"></a> `hostKey` | \| `HostKeyPin` \| `HostKeyPin`[] \| ((`key`: `HostKey`) => `boolean` \| `Promise`\<`boolean`\>) | The host key of the tablet, as `session.hostKey` of `flux:ssh` gives it. A function gets the key and returns `true` to accept it. The link calls the function at each connection, so use it only for a check that needs no user. |
+| <a id="property-port"></a> `port?` | `number` | The SSH port. The default is 22. |
+| <a id="property-timeoutms"></a> `timeoutMs?` | `number` | The time for the connection and the login, in ms. The default is 5000. |
+| <a id="property-algorithms"></a> `algorithms?` | `Partial`\<`AlgorithmLists`\> | The algorithms to offer. The default is `defaultAlgorithms` of `flux:ssh`. |

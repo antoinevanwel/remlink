@@ -4,6 +4,7 @@
 tablet. It gives you these parts:
 
 - A link with signals for its status.
+- A connection without an `ssh` program, for iOS and Android.
 - A mirror that shows a part of your component tree on the tablet.
 - The pen strokes, for your own page.
 - The pen and touch input, for a page with ink and buttons.
@@ -18,6 +19,7 @@ describes all functions and options.
 
 - [Requirements](#requirements)
 - [Show a page on the tablet](#show-a-page-on-the-tablet)
+- [Connect without the ssh program](#connect-without-the-ssh-program)
 - [Use the pen and touch input](#use-the-pen-and-touch-input)
 - [Send an image or a video frame](#send-an-image-or-a-video-frame)
 - [Test a SolidRT app](#test-a-solidrt-app)
@@ -25,8 +27,8 @@ describes all functions and options.
 
 ## Requirements
 
-Your app must have `@solidrt/core` and `solid-js`. They are optional peer
-dependencies of remlink. No other remlink module uses them.
+Your app must have `@solidrt/core` 0.0.99 or later, and `solid-js`. They are
+optional peer dependencies of remlink. No other remlink module uses them.
 
 The source of SolidRT is on [GitHub](https://github.com/wellawaretech/solidrt).
 
@@ -65,6 +67,62 @@ that changed.
   element.
 - It is not visible in the window. To show the page there also, render the page
   a second time.
+
+## Connect without the ssh program
+
+By default, the link starts the `ssh` program of the computer. iOS does not let
+an app start a program, and Android has no `ssh`. For these platforms, use
+`spawnSsh`. It connects with `flux:ssh`, the SSH client of the SolidRT runtime.
+
+```ts
+import { file } from "flux:fs"
+import { createTabletLink, spawnSsh, USB_HOST } from "remlink/solidrt"
+
+let tablet = createTabletLink({
+  hosts: () => [USB_HOST],
+  spawn: spawnSsh(async () => ({
+    auth: { privateKey: await file("tablet-key").text() },
+    hostKey: await file("tablet-host-key.json").json(),
+  })),
+})
+```
+
+`spawnSsh` does not read `~/.ssh/config`. Write each host as
+`user@address`.
+
+Before the first connection, pair the app with the tablet. The app makes a key
+of its own and installs it with the password of the tablet. The user finds the
+password in the settings of the tablet.
+
+```ts
+import { file } from "flux:fs"
+import { connect, generateKey, type HostKey } from "flux:ssh"
+
+const INSTALL_KEY = "umask 077; mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
+
+async function pair(address: string, password: string, accept: (key: HostKey) => Promise<boolean>) {
+  let key = generateKey({ comment: "my app" })
+  let session = await connect(address, { username: "root", auth: { password }, hostKey: accept })
+  try {
+    let { success, stderr } = await session.command(INSTALL_KEY, { stdin: `\n${key.publicKey}\n` }).output()
+    if (!success) throw new Error(`The tablet did not take the key: ${stderr}`)
+    await file("tablet-key").write(key.privateKey, { private: true, atomic: true })
+    let { type, fingerprint } = session.hostKey
+    await file("tablet-host-key.json").write(JSON.stringify({ type, fingerprint }))
+  } finally {
+    session.close()
+  }
+}
+```
+
+- `accept` shows the fingerprint of the tablet to the user. It returns `true`
+  if the user accepts the fingerprint. This check occurs before the app sends
+  the password.
+- Pair again if the tablet gets a new host key or loses the key of the app.
+
+If you write your own `spawn` with `flux:ssh`, do not call `kill()` of the
+child. It kills the launcher on the tablet, and the tablet's own UI does not
+come back. Call `close()` of the child or of the session.
 
 ## Use the pen and touch input
 
