@@ -257,6 +257,41 @@ component unmounts, the link keeps the last ink area.
 
 ***
 
+### installServer()
+
+```ts
+function installServer(
+   host: string, 
+   ssh: SshOptionsFor, 
+   options?: InstallOptions
+): Promise<void>;
+```
+
+Installs the server on the tablet, or updates it. The app must have access
+to the internet and to the tablet. It does not need an `ssh` program, so it
+can also do this on iOS and Android.
+
+`host` and `ssh` are the same as for the link and [spawnSsh](#spawnssh). The
+promise rejects if a download, the login or a copy fails. The tablet then
+keeps the server that it had.
+
+You can call the function during a session. The new server starts at the
+next connection.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `host` | `string` |
+| `ssh` | [`SshOptionsFor`](#sshoptionsfor) |
+| `options?` | [`InstallOptions`](#installoptions) |
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
 ### spawnSshProgram()
 
 ```ts
@@ -444,9 +479,7 @@ image.
 ### spawnSsh()
 
 ```ts
-function spawnSsh(options: 
-  | SshOptions
-  | ((host: string) => SshOptions | Promise<SshOptions>)): Spawn;
+function spawnSsh(options: SshOptionsFor): Spawn;
 ```
 
 Starts sessions with `flux:ssh`, the SSH client of the SolidRT runtime. The
@@ -459,15 +492,29 @@ default user is `root`.
 Give a function to read the options at each connection, for example from
 files.
 
+If you call the result yourself, read `stdout` and `stderr` to the end.
+`status()` waits for that.
+
 #### Parameters
 
 | Parameter | Type |
 | ------ | ------ |
-| `options` | \| [`SshOptions`](#sshoptions) \| ((`host`: `string`) => [`SshOptions`](#sshoptions) \| `Promise`\<[`SshOptions`](#sshoptions)\>) |
+| `options` | [`SshOptionsFor`](#sshoptionsfor) |
 
 #### Returns
 
 [`Spawn`](link.md#spawn)
+
+## Variables
+
+### SERVER\_VERSION
+
+```ts
+const SERVER_VERSION: string = version;
+```
+
+The version of the server that [installServer](#installserver) installs. The tablet
+has a different version if `hello.server` is not the same.
 
 ## References
 
@@ -610,6 +657,28 @@ The input that [createTabletInput](#createtabletinput) makes.
 
 ***
 
+### InstallOptions
+
+```ts
+type InstallOptions = {
+  remoteCommand?: string;
+  releaseUrl?: string;
+  signal?: AbortSignal;
+};
+```
+
+The options of [installServer](#installserver).
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-remotecommand"></a> `remoteCommand?` | `string` | The path of the launcher on the tablet, the same as the `remoteCommand` of the link. It must be an absolute path in a directory, without spaces and quotes. The server goes in the same directory. The default is `REMOTE_RUN` of `remlink/link`. |
+| <a id="property-releaseurl"></a> `releaseUrl?` | `string` | The URL of the directory with `remlink-server` and `run.sh`. The default is the GitHub Release of [SERVER\_VERSION](#server_version). |
+| <a id="property-signal"></a> `signal?` | `AbortSignal` | Stops the installation. The promise then rejects with the reason of the signal. The download has no other time limit. |
+
+***
+
 ### TabletLinkOptions
 
 ```ts
@@ -726,3 +795,17 @@ The options of [spawnSsh](#spawnssh).
 | <a id="property-port"></a> `port?` | `number` | The SSH port. The default is 22. |
 | <a id="property-timeoutms"></a> `timeoutMs?` | `number` | The time for the connection and the login, in ms. The default is 5000. |
 | <a id="property-algorithms"></a> `algorithms?` | `Partial`\<`AlgorithmLists`\> | The algorithms to offer. The default is `defaultAlgorithms` of `flux:ssh`. |
+
+***
+
+### SshOptionsFor
+
+```ts
+type SshOptionsFor = 
+  | SshOptions
+  | ((host: string) => SshOptions | Promise<SshOptions>);
+```
+
+The options for a host, or a function that gives them, for example from
+files. The link calls the function at each connection, so do not wait for
+the user in it.

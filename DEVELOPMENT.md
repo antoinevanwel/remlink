@@ -59,6 +59,8 @@ bun run docs:api        # write docs/api/ again
   `device/src/protocol.h` together.
 - Use only TypeScript that a runtime can strip. Do not use enums, namespaces or
   parameter properties. `bun run check` finds them.
+- `device/deploy.sh` and `src/solidrt/install.ts` install the server in the same
+  way. Change them together.
 - `tests/ssh.test.tsx` needs `sshd` (OpenSSH) on the computer. Each test starts
   its own server on a free local port.
 - The root `tsconfig.json` does not include `src/solidrt/` and `tests/`.
@@ -176,8 +178,8 @@ The probe prints the screen modes of the reMarkable e-paper library
 1. Set the new version in `package.json`, in `device/CMakeLists.txt` and in the
    install command of the [quick start](README.md#quick-start).
 2. Commit the change and add a `vX.Y.Z` tag.
-3. Push the commit and the tag together. `deploy.sh` downloads the server of the
-   version in `package.json`, so that release must exist.
+3. Push the commit and the tag together. `deploy.sh` and `installServer` download
+   the server of the version in `package.json`, so that release must exist.
 
 The tag starts a GitHub workflow. The workflow builds the server and publishes
 it as a GitHub Release.

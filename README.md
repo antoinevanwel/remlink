@@ -29,7 +29,8 @@ the tablet's own UI comes back.
 ## Requirements
 
 - A reMarkable 2.
-- SSH access to the tablet with a key. remlink cannot type a password.
+- SSH access to the tablet with a key. remlink cannot type a password. A SolidRT
+  app can [make and install a key itself](docs/solidrt.md#connect-without-the-ssh-program).
 - Bun, Node 22.18 or later, or a different runtime with the standard web
   APIs (`Uint8Array`, `CompressionStream`, web streams).
 
@@ -322,7 +323,9 @@ See [`remlink/testing`](docs/api/testing.md#fakeserveroptions) for the options.
 
 For an app built with [SolidRT](https://solidrt.com), `remlink/solidrt` shows a
 part of your component tree on the tablet. It also connects the pen and touch
-input to your page. [docs/solidrt.md](docs/solidrt.md) tells how to use it.
+input to your page. The app can also run on iOS and Android: it does not need an
+`ssh` program, and it can install the server on the tablet.
+[docs/solidrt.md](docs/solidrt.md) tells how to use it.
 
 ## API reference
 
@@ -355,6 +358,9 @@ sh node_modules/remlink/device/deploy.sh [host]
 
 The script downloads the server for the version of the package from GitHub
 Releases. It copies the server to `/home/root/remlink` on the tablet.
+
+A SolidRT app can also
+[install the server itself](docs/solidrt.md#install-the-server-from-the-app).
 
 The script uses the first of these hosts that you set:
 

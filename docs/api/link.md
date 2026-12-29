@@ -75,7 +75,7 @@ The path of the launcher on the tablet. It is the default of `remoteCommand`.
 
 ### ServerProcess
 
-The `ssh` process of a session.
+The process of a session, usually `ssh`.
 
 #### Methods
 
@@ -209,7 +209,7 @@ The options of [createLink](#createlink).
 | ------ | ------ | ------ |
 | <a id="property-hosts"></a> `hosts` | () => `string`[] | Returns the SSH destinations. The link tries them in order at each connection. |
 | <a id="property-spawn"></a> `spawn` | [`Spawn`](#spawn) | Starts a session on the tablet. |
-| <a id="property-remotecommand"></a> `remoteCommand?` | `string` | The path of the launcher on the tablet. The default is [REMOTE\_RUN](#remote_run), where `device/deploy.sh` puts it. |
+| <a id="property-remotecommand"></a> `remoteCommand?` | `string` | The path of the launcher on the tablet. The default is [REMOTE\_RUN](#remote_run), where `device/deploy.sh` and `installServer` of `remlink/solidrt` put it. |
 | <a id="property-log"></a> `log?` | (`line`: `string`) => `void` | Gets the log lines of the server. The default is `console.log`. |
 | <a id="property-installhint"></a> `installHint?` | `string` | Tells your user how to install the server, for example "run `myapp tablet-setup`". The link adds it to the error when the tablet has no server. |
 

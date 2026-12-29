@@ -5,6 +5,7 @@ tablet. It gives you these parts:
 
 - A link with signals for its status.
 - A connection without an `ssh` program, for iOS and Android.
+- A function that installs the server on the tablet, without a computer.
 - A mirror that shows a part of your component tree on the tablet.
 - The pen strokes, for your own page.
 - The pen and touch input, for a page with ink and buttons.
@@ -12,7 +13,8 @@ tablet. It gives you these parts:
 - For special effects, functions for your own shader.
 
 To install remlink and the server, first do steps 1 to 3 of the
-[quick start](../README.md#quick-start). The [API reference](api/solidrt.md)
+[quick start](../README.md#quick-start). Your app can also
+[install the server itself](#install-the-server-from-the-app). The [API reference](api/solidrt.md)
 describes all functions and options.
 
 ## Contents
@@ -20,6 +22,7 @@ describes all functions and options.
 - [Requirements](#requirements)
 - [Show a page on the tablet](#show-a-page-on-the-tablet)
 - [Connect without the ssh program](#connect-without-the-ssh-program)
+- [Install the server from the app](#install-the-server-from-the-app)
 - [Use the pen and touch input](#use-the-pen-and-touch-input)
 - [Send an image or a video frame](#send-an-image-or-a-video-frame)
 - [Test a SolidRT app](#test-a-solidrt-app)
@@ -88,7 +91,7 @@ let tablet = createTabletLink({
 ```
 
 `spawnSsh` does not read `~/.ssh/config`. Write each host as
-`user@address`.
+`user@address` or `address`. The default user is `root`.
 
 Before the first connection, pair the app with the tablet. The app makes a key
 of its own and installs it with the password of the tablet. The user finds the
@@ -123,6 +126,44 @@ async function pair(address: string, password: string, accept: (key: HostKey) =>
 If you write your own `spawn` with `flux:ssh`, do not call `kill()` of the
 child. It kills the launcher on the tablet, and the tablet's own UI does not
 come back. Call `close()` of the child or of the session.
+
+## Install the server from the app
+
+`installServer` downloads the server from GitHub Releases and copies it to the
+tablet. It does the same as `deploy.sh`, but it does not need a computer. First
+pair the app with the tablet. Then give `installServer` the same host and the
+same options as `spawnSsh`:
+
+```ts
+import { file } from "flux:fs"
+import { installServer, SERVER_VERSION, spawnSsh, USB_HOST } from "remlink/solidrt"
+
+let ssh = async () => ({
+  auth: { privateKey: await file("tablet-key").text() },
+  hostKey: await file("tablet-host-key.json").json(),
+})
+let spawn = spawnSsh(ssh) // for createTabletLink
+
+// For an "Install" button:
+async function install() {
+  await installServer(USB_HOST, ssh, { signal: AbortSignal.timeout(120_000) })
+}
+
+// For an "Update" button:
+function hasOtherServer() {
+  let status = tablet.status()
+  return status.state === "connected" && status.hello.server !== SERVER_VERSION
+}
+```
+
+- The device must have access to the internet and to the tablet at the same
+  time. The download is approximately 5 MB.
+- The promise rejects if the installation fails. Show the message of the error
+  to the user. The tablet keeps the server that it had.
+- If the link has the status `error`, it tries again after 3 s. It then finds
+  the new server.
+- If the link is connected, the old server continues. To use the new server,
+  call `disconnect()` and then `connect()`.
 
 ## Use the pen and touch input
 

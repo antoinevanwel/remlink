@@ -29,7 +29,7 @@ import {
   type Waveform,
 } from "./protocol.ts"
 
-/** The `ssh` process of a session. */
+/** The process of a session, usually `ssh`. */
 export interface ServerProcess {
   /** Goes to the server: the frames of the computer. */
   stdin: WritableStream<Uint8Array>
@@ -75,7 +75,7 @@ export type LinkOptions = {
   spawn: Spawn
   /**
    * The path of the launcher on the tablet. The default is {@link REMOTE_RUN},
-   * where `device/deploy.sh` puts it.
+   * where `device/deploy.sh` and `installServer` of `remlink/solidrt` put it.
    */
   remoteCommand?: string
   /** Gets the log lines of the server. The default is `console.log`. */

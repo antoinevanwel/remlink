@@ -37,6 +37,37 @@ const KEEP_ALIVE = { intervalMs: 2000, maxMissed: 3 }
 const SSH_FAILED = { code: 255 }
 
 /**
+ * The options for a host, or a function that gives them, for example from
+ * files. The link calls the function at each connection, so do not wait for
+ * the user in it.
+ */
+export type SshOptionsFor = SshOptions | ((host: string) => SshOptions | Promise<SshOptions>)
+
+/** Logs in on `host` (`user@address` or `address`). */
+export async function openSession(host: string, options: SshOptionsFor, signal?: AbortSignal): Promise<Session> {
+  if (!Flux.capabilities.includes("ssh")) throw new Error("this SolidRT runtime has no flux:ssh")
+  let { connect } = await import("flux:ssh")
+  // The app's function can take for ever: connect() has the signal, it does not.
+  let aborted = Promise.withResolvers<never>()
+  aborted.promise.catch(() => {})
+  signal?.addEventListener("abort", () => aborted.reject(signal.reason), { once: true })
+  signal?.throwIfAborted()
+  let { auth, hostKey, port, timeoutMs = LOGIN_TIMEOUT_MS, algorithms } =
+    typeof options === "function" ? await Promise.race([options(host), aborted.promise]) : options
+  let at = host.lastIndexOf("@")
+  return connect(host.slice(at + 1), {
+    username: at < 0 ? DEFAULT_USER : host.slice(0, at),
+    auth,
+    hostKey,
+    port,
+    timeoutMs,
+    algorithms,
+    keepAlive: KEEP_ALIVE,
+    signal,
+  })
+}
+
+/**
  * Starts sessions with `flux:ssh`, the SSH client of the SolidRT runtime. The
  * app does not need an `ssh` program, so it can also connect on iOS and
  * Android. Give the result to {@link createTabletLink} as `spawn`.
@@ -46,31 +77,23 @@ const SSH_FAILED = { code: 255 }
  *
  * Give a function to read the options at each connection, for example from
  * files.
+ *
+ * If you call the result yourself, read `stdout` and `stderr` to the end.
+ * `status()` waits for that.
  */
-export function spawnSsh(options: SshOptions | ((host: string) => SshOptions | Promise<SshOptions>)): Spawn {
-  return target => start(target, typeof options === "function" ? options : () => options)
+export function spawnSsh(options: SshOptionsFor): Spawn {
+  return target => start(target, options)
 }
 
-function start(target: SpawnTarget, optionsFor: (host: string) => SshOptions | Promise<SshOptions>): ServerProcess {
+function start(target: SpawnTarget, options: SshOptionsFor): ServerProcess {
   let login = new AbortController()
   let session: Session | undefined
   let killed = false
 
   async function open(): Promise<RemoteChild> {
-    if (!Flux.capabilities.includes("ssh")) throw new Error("this SolidRT runtime has no flux:ssh")
-    let { connect } = await import("flux:ssh")
-    let { auth, hostKey, port, timeoutMs = LOGIN_TIMEOUT_MS, algorithms } = await optionsFor(target.host)
-    let at = target.host.lastIndexOf("@")
-    session = await connect(target.host.slice(at + 1), {
-      username: at < 0 ? DEFAULT_USER : target.host.slice(0, at),
-      auth,
-      hostKey,
-      port,
-      timeoutMs,
-      algorithms,
-      keepAlive: KEEP_ALIVE,
-      signal: login.signal,
-    })
+    session = await openSession(target.host, options, login.signal)
+    // The abort does nothing when it comes just after the login.
+    if (killed) throw new Error("killed")
     return session.command(target.command).spawn()
   }
   let child = open()
