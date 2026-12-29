@@ -1,5 +1,5 @@
 import { test, expect, spyOn } from "bun:test"
-import { createLink, type LinkStatus } from "../src/link.ts"
+import { createLink, REMOTE_RUN, type LinkOptions, type LinkStatus } from "../src/link.ts"
 import { ENCODING, WAVEFORM } from "../src/protocol.ts"
 import { fakeServer } from "../src/testing.ts"
 
@@ -18,8 +18,8 @@ test("connects, reports HELLO, delivers pen samples and resolves sendPage true o
   link.connect()
   let session = await tablet.waitForSession()
   expect(session.target.host).toBe("tablet")
-  expect(session.target.command).toBe("/home/root/remlink/run.sh")
-  expect(session.target.sshArgs.slice(-2)).toEqual(["tablet", "/home/root/remlink/run.sh"])
+  expect(session.target.command).toBe(REMOTE_RUN)
+  expect(session.target.sshArgs.slice(-2)).toEqual(["tablet", REMOTE_RUN])
   session.pen([{ x: 100, y: 200, touching: true }])
   await tick()
   expect(link.isConnected()).toBe(true)
@@ -365,4 +365,113 @@ test("bytes that are no frames end the session, before HELLO and after it", asyn
     expect(link.status()).toEqual({ state: "error", message: greet ? "tablet: connection lost" : `tablet: ${lines[0]}` })
     link.dispose()
   }
+})
+
+/** A link to a tablet without the server, and all that its status was. */
+function withoutServer(install: LinkOptions["install"], hosts = ["tablet"]) {
+  let options = { installed: false }
+  let tablet = fakeServer(options)
+  let link = createLink({ hosts: () => hosts, spawn: tablet.spawn, log: () => {}, install })
+  let seen: LinkStatus[] = []
+  link.onStatus(s => seen.push(s))
+  let until = async (done: () => boolean) => {
+    for (let i = 0; !done(); i++) {
+      if (i > 5000) throw new Error(`the status is still ${JSON.stringify(link.status())}`)
+      await Bun.sleep(1)
+    }
+  }
+  return { options, tablet, link, seen, until }
+}
+
+test("the link installs a missing server, and then connects", async () => {
+  let hosts: string[] = []
+  let { options, tablet, link, seen, until } = withoutServer(async host => {
+    hosts.push(host)
+    options.installed = true
+  })
+  link.connect()
+  await until(() => link.isConnected())
+  expect(hosts).toEqual(["tablet"])
+  expect(seen.map(s => s.state)).toEqual(["connecting", "installing", "connecting", "connected"])
+  expect(tablet.sessions.length).toBe(2)
+  link.dispose()
+})
+
+test("an installation that fails is tried one time for each connect()", async () => {
+  let installs = 0
+  let { tablet, link, until } = withoutServer(async () => {
+    installs++
+    throw new Error("no space")
+  })
+  let failed = { state: "error", message: "tablet: no space", code: "not-installed" }
+  link.connect()
+  await until(() => link.status().state === "error")
+  expect(link.status()).toEqual(failed as LinkStatus)
+  // The link tries again after 3 s, and still tells why.
+  await tablet.waitForSession(2)
+  await until(() => link.status().state === "error")
+  expect(link.status()).toEqual(failed as LinkStatus)
+  expect(installs).toBe(1)
+  link.disconnect()
+  link.connect()
+  await until(() => installs === 2)
+  link.dispose()
+}, 10_000)
+
+test("each host gets its own installation", async () => {
+  let hosts: string[] = []
+  let { options, link, until } = withoutServer(async host => {
+    hosts.push(host)
+    if (host === "wifi") throw new Error("the connection dropped")
+    options.installed = true
+  }, ["wifi", "usb"])
+  link.connect()
+  await until(() => link.isConnected())
+  expect(hosts).toEqual(["wifi", "usb"])
+  link.dispose()
+})
+
+for (let stop of ["disconnect", "dispose"] as const) {
+  test(`${stop}() stops an installation, and nothing connects after it`, async () => {
+    let signal: AbortSignal | undefined
+    let finish = Promise.withResolvers<void>()
+    let { options, tablet, link, until } = withoutServer((_, s) => ((signal = s), finish.promise))
+    link.connect()
+    await until(() => signal !== undefined)
+    link[stop]()
+    expect(signal!.aborted).toBe(true)
+    expect(link.status()).toEqual({ state: "idle" })
+    // Also when the installation does not look at its signal.
+    options.installed = true
+    finish.resolve()
+    await Bun.sleep(5)
+    expect(tablet.sessions.length).toBe(1)
+    expect(link.status()).toEqual({ state: "idle" })
+  })
+}
+
+test("a server that is there but does not run is not installed again", async () => {
+  let installs = 0
+  let tablet = fakeServer({ greet: false })
+  let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {}, install: async () => void installs++ })
+  link.connect()
+  let session = await tablet.waitForSession()
+  session.log("remlink-server: error while loading shared libraries: libQt6Quick.so.6: No such file or directory\n")
+  session.exit(126) // what run.sh makes of it
+  while (link.status().state !== "error") await Bun.sleep(1)
+  expect(link.status()).toEqual({
+    state: "error",
+    message: "tablet: remlink-server: error while loading shared libraries: libQt6Quick.so.6: No such file or directory",
+  })
+  expect(installs).toBe(0)
+  link.dispose()
+})
+
+test("connect() after dispose() does nothing", async () => {
+  let tablet = fakeServer()
+  let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
+  link.dispose()
+  link.connect()
+  await tick()
+  expect(tablet.sessions.length).toBe(0)
 })

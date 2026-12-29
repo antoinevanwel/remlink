@@ -1,15 +1,13 @@
 import { expect, test } from "@solidrt/test"
 import { file } from "flux:fs"
 import { connect } from "flux:ssh"
-import { createTabletLink, findWifi, pairTablet, SERVER_VERSION, serverState, SetupError, loginOptions, type TabletLink, type Wifi } from "../src/solidrt/index.ts"
-import { updateWith } from "../src/solidrt/install.ts"
+import { findWifi, loginOptions, pairTablet, SetupError, type Wifi } from "../src/solidrt/index.ts"
 import { pairWith } from "../src/solidrt/pairing.ts"
-import { fakeServer, type FakeServerOptions } from "../src/testing.ts"
 import { rejection, sh, withSshd, type Sshd } from "./sshd.ts"
 
 // The setup of a tablet: the pairing and WiFi against a real OpenSSH server
-// (sshd.ts), and the update against a fake tablet. A server without root cannot
-// check a password, so the first login is with a key here.
+// (sshd.ts). A server without root cannot check a password, so the first login
+// is with a key here.
 
 const pair = ({ host, port, pairing }: Sshd, options: Partial<Parameters<typeof pairWith>[1]> = {}) =>
   pairWith({ privateKey: pairing.privateKey }, { host, port, hostKey: pairing.hostKey, ...options })
@@ -83,107 +81,6 @@ test("findWifi rejects when the tablet does not answer by USB", async () => {
     let error = await rejection(findWifi({ ...loginOptions(pairing), port }, { host: "root@127.0.0.2" }))
     expect(error.code).toBe("unreachable")
   }, { asHome: true })
-})
-
-test("only an older server needs an update", () => {
-  let [major, minor, patch] = SERVER_VERSION.split(".").map(Number)
-  expect(serverState({ server: SERVER_VERSION })).toBe("current")
-  expect(serverState({ server: "0.9.0" })).toBe("older") // not newer: 9 is less than 10
-  expect(serverState({ server: `${major}.${minor}.${patch + 1}` })).toBe("newer")
-  expect(serverState({ server: `${major}.${minor + 1}.0` })).toBe("newer")
-  expect(serverState({ server: `${major + 1}.0.0` })).toBe("newer")
-  expect(serverState({ server: "fake" })).toBe("current")
-})
-
-/** A link that is connected to a fake tablet with an old server. */
-async function oldTablet(app: Parameters<Parameters<typeof test>[1]>[0], options: FakeServerOptions = {}) {
-  let hello = { server: "0.9.0" }
-  options = { hello, ...options }
-  let fake = fakeServer(options)
-  let link!: TabletLink
-  await app.mount(() => {
-    link = createTabletLink({ hosts: () => ["tablet"], spawn: fake.spawn, log: () => {}, remoteCommand: "/opt/remlink/run.sh" })
-    return <view />
-  })
-  link.connect()
-  await app.until(() => link.isConnected())
-  return { fake, link, hello, options }
-}
-
-test("an update resolves when the new server has started", async app => {
-  let { fake, link, hello } = await oldTablet(app)
-  expect(link.remoteCommand).toBe("/opt/remlink/run.sh")
-  let hosts: string[] = []
-  let done = await updateWith(link, async host => {
-    hosts.push(host)
-    hello.server = SERVER_VERSION
-  })
-  expect(hosts).toEqual(["tablet"])
-  expect(done.server).toBe(SERVER_VERSION)
-  await app.settle()
-  expect(link.isConnected()).toBe(true)
-  expect(fake.sessions.length).toBe(2)
-  expect(fake.sessions[0].received.at(-1)).toEqual({ type: "bye" })
-})
-
-test("an installation that fails leaves the old session as it is", async app => {
-  let { fake, link } = await oldTablet(app)
-  let error = await rejection(updateWith(link, async () => { throw new SetupError("copy", "full") }))
-  expect(error.code).toBe("copy")
-  await app.settle()
-  expect(link.isConnected()).toBe(true)
-  expect(fake.sessions.length).toBe(1)
-})
-
-test("an update fails when the old server still answers, or none does", async app => {
-  let installed = { server: "0.9.0" }
-  let up = true
-  let { link } = await oldTablet(app, { hello: installed, reachable: () => up })
-  let old = await rejection(updateWith(link, async () => {}))
-  expect([old.code, old.message]).toEqual(["start", "the tablet still runs server 0.9.0"])
-  await app.settle()
-  let gone = await rejection(updateWith(link, async () => void (up = false)))
-  expect(gone.code).toBe("start")
-  expect(gone.message.split(":")[0]).toBe("tablet") // the error of the link, with its host
-})
-
-test("a tablet that the user disconnects during an update stays disconnected", async app => {
-  let { fake, link } = await oldTablet(app)
-  let error = await rejection(updateWith(link, async () => link.disconnect()))
-  expect([error.code, error.message]).toEqual(["start", "the link was disconnected during the update"])
-  await app.settle()
-  expect(link.status().state).toBe("idle")
-  expect(fake.sessions.length).toBe(1)
-  expect((await rejection(updateWith(link, async () => {}))).message).toBe("the link is not connected")
-})
-
-test("a link that is disposed during the installation does not connect again", async app => {
-  let { fake, link } = await oldTablet(app)
-  let error = await rejection(updateWith(link, async () => link.dispose()))
-  expect(error.code).toBe("start")
-  await app.settle()
-  expect(fake.sessions.length).toBe(1)
-  expect(link.status().state).toBe("idle")
-})
-
-test("a link that is disposed while the new server starts ends the update", async app => {
-  let { fake, link, options } = await oldTablet(app)
-  let failed = rejection(updateWith(link, async () => void (options.greet = false)))
-  await app.until(() => fake.sessions.length === 2)
-  link.dispose()
-  expect((await failed).code).toBe("start")
-  link.connect()
-  await app.settle()
-  expect(fake.sessions.length).toBe(2)
-})
-
-test("a signal stops the wait for the new server", async app => {
-  let { fake, link, options } = await oldTablet(app)
-  let stop = new AbortController()
-  let failed = rejection(updateWith(link, async () => void (options.greet = false), stop.signal))
-  await app.until(() => fake.sessions.length === 2)
-  stop.abort(new Error("too long"))
-  expect((await failed).message).toBe("too long")
 })
 
 test("the example starts with the setup, and asks for a password", async app => {

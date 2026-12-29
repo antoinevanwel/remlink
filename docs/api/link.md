@@ -8,7 +8,6 @@ Connects to the tablet, gets the input and sends images.
 
 ```ts
 function createLink(options: LinkOptions): {
-  remoteCommand: string;
   status: () => LinkStatus;
   isConnected: () => boolean;
   onStatus(fn: (status: LinkStatus) => void): () => boolean;
@@ -38,7 +37,6 @@ Makes a link to the tablet. The link does not connect until you call
 
 | Name | Type | Description |
 | ------ | ------ | ------ |
-| `remoteCommand` | `string` | The path of the launcher on the tablet, from the options. |
 | `status()` | () => [`LinkStatus`](#linkstatus) | Returns the current status. |
 | `isConnected()` | () => `boolean` | Tells if the state is `connected`. |
 | `onStatus()` | (`fn`: (`status`: [`LinkStatus`](#linkstatus)) => `void`) => () => `boolean` | Calls `fn` with each new status. |
@@ -68,10 +66,14 @@ The USB address of each reMarkable, for the `root` user.
 ### REMOTE\_RUN
 
 ```ts
-const REMOTE_RUN: "/home/root/remlink/run.sh" = "/home/root/remlink/run.sh";
+const REMOTE_RUN: string;
 ```
 
 The path of the launcher on the tablet. It is the default of `remoteCommand`.
+
+Each version of remlink has a folder of its own. Thus an app always starts the
+server that it was built with, also when a different app on the same tablet
+uses a different version.
 
 ## Interfaces
 
@@ -177,6 +179,10 @@ type LinkStatus =
   host: string;
 }
   | {
+  state: "installing";
+  host: string;
+}
+  | {
   state: "connected";
   host: string;
   hello: Hello;
@@ -184,10 +190,15 @@ type LinkStatus =
   | {
   state: "error";
   message: string;
+  code?: "not-installed";
 };
 ```
 
 The status of a link. In the `error` state, the link tries again after 3 s.
+
+`installing` occurs only with the option `install` of the link. The `code`
+`"not-installed"` tells that a tablet answered, but does not have the server
+of this version. Other errors have no code.
 
 ***
 
@@ -199,6 +210,7 @@ type LinkOptions = {
   spawn: Spawn;
   remoteCommand?: string;
   log?: (line: string) => void;
+  install?: (host: string, signal: AbortSignal) => Promise<void>;
   installHint?: string;
 };
 ```
@@ -213,6 +225,7 @@ The options of [createLink](#createlink).
 | <a id="property-spawn"></a> `spawn` | [`Spawn`](#spawn) | Starts a session on the tablet. |
 | <a id="property-remotecommand"></a> `remoteCommand?` | `string` | The path of the launcher on the tablet. The default is [REMOTE\_RUN](#remote_run), where `device/deploy.sh` and `installServer` of `remlink/solidrt` put it. |
 | <a id="property-log"></a> `log?` | (`line`: `string`) => `void` | Gets the log lines of the server. The default is `console.log`. |
+| <a id="property-install"></a> `install?` | (`host`: `string`, `signal`: `AbortSignal`) => `Promise`\<`void`\> | Installs the server on `host`, if the tablet does not have it. The link then connects. In a SolidRT app, use `installServer` of `remlink/solidrt`. The link calls this one time for each host after `connect()`, and again only after a connection. If the promise rejects, the link shows the message in its status. `disconnect()` and `dispose()` abort `signal`. |
 | <a id="property-installhint"></a> `installHint?` | `string` | Tells your user how to install the server, for example "run `myapp tablet-setup`". The link adds it to the error when the tablet has no server. |
 
 ***

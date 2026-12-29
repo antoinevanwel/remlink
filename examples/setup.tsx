@@ -1,7 +1,7 @@
 // The setup of a tablet, without a terminal: the user types the password of
-// the tablet one time. The app then makes a key, installs the server, finds the
-// tablet on WiFi and connects. Later, an "Update" button replaces a server that
-// is too old.
+// the tablet one time. The app then makes a key, finds the tablet on WiFi and
+// connects. The link installs the server when the tablet does not have it: at
+// the first connection, and after an update of the app.
 //
 // Copy this file to your app, and change the texts and the style.
 
@@ -15,11 +15,9 @@ import {
   findWifi,
   installServer,
   pairTablet,
-  serverState,
   SetupError,
   spawnSsh,
   loginOptions,
-  updateServer,
   USB_HOST,
   type LinkStatus,
   type Pairing,
@@ -39,7 +37,7 @@ async function store(saved: Saved) {
   await file(FILE).write(JSON.stringify(saved), { private: true, atomic: true })
 }
 
-/** The text for an error of the setup or of an update. */
+/** The text for an error of the setup. */
 function errorText(e: unknown): string {
   if (e instanceof SshError) {
     if (e.code === "auth") return "The password is not correct."
@@ -47,11 +45,7 @@ function errorText(e: unknown): string {
     if (e.code === "unreachable" || e.code === "timeout") return "The tablet does not answer. Check the USB cable, and wake the tablet."
     if (e.code === "disconnected") return "The connection stopped. Try again."
   }
-  if (e instanceof SetupError) {
-    if (e.code === "pair") return "The tablet did not take the key of this app."
-    if (e.code === "copy") return "The app could not copy its files to the tablet. Is the storage of the tablet full?"
-    if (e.code === "start") return "The update is on the tablet, but the app is not connected yet. It tries again."
-  }
+  if (e instanceof SetupError && e.code === "pair") return "The tablet did not take the key of this app."
   return e instanceof Error ? e.message : String(e)
 }
 
@@ -64,7 +58,10 @@ const WIFI_TEXT = {
 function statusText(s: LinkStatus): string {
   if (s.state === "connected") return s.host === USB_HOST ? "Connected by USB." : "Connected by WiFi."
   if (s.state === "connecting") return "Connecting…"
-  return s.state === "error" ? s.message : "Not connected."
+  if (s.state === "installing") return "Copying the files of this app to the tablet…"
+  if (s.state === "idle") return "Not connected."
+  if (s.code === "not-installed") return "The app could not copy its files to the tablet. Is the storage of the tablet full?"
+  return s.message
 }
 
 function App() {
@@ -78,7 +75,7 @@ function App() {
     // WiFi first. By USB, the app can always find the tablet.
     hosts: () => (saved?.useWifi && saved.wifiAddress ? [`root@${saved.wifiAddress}`, USB_HOST] : [USB_HOST]),
     spawn: spawnSsh(ssh),
-    installHint: "set up the tablet again",
+    install: (host, signal) => installServer(host, ssh, { signal }),
   })
 
   let [screen, setScreen] = createSignal<"start" | "setup" | "ready">("start")
@@ -122,8 +119,6 @@ function App() {
       // With the pairing that the app has, the tablet gets no second key.
       let pairing = await pairTablet({ password: password(), comment: "my app", pairing: saved?.pairing })
       await store((saved = { pairing, useWifi: useWifi(), wifiAddress: null }))
-      setStep("Installing…")
-      await installServer(USB_HOST, ssh, { signal: AbortSignal.timeout(60_000) })
       let wifi: Wifi | null = null
       if (useWifi()) {
         setStep("Looking for the tablet on WiFi…")
@@ -134,26 +129,13 @@ function App() {
       setPassword("")
       setScreen("ready")
       tablet.connect()
-      return wifi && wifi.address === null ? WIFI_TEXT[wifi.reason] : "The tablet is ready."
-    })
-
-  let update = () =>
-    run(async () => {
-      setStep("Updating the tablet…")
-      await updateServer(tablet, ssh, { signal: AbortSignal.timeout(120_000) })
-      return "The tablet is up to date."
+      return wifi && wifi.address === null ? WIFI_TEXT[wifi.reason] : ""
     })
 
   let setUpAgain = () => {
     tablet.disconnect()
     setMessage("")
     setScreen("setup")
-  }
-
-  /** An update only for an older server: a newer one is from a different app. */
-  let needsUpdate = () => {
-    let s = tablet.status()
-    return s.state === "connected" && serverState(s.hello) === "older"
   }
 
   return (
@@ -174,11 +156,6 @@ function App() {
       </Show>
       <Show when={screen() === "ready"}>
         <Text>{statusText(tablet.status())}</Text>
-        <Show when={needsUpdate()}>
-          <Button onPress={update} disabled={step() !== null}>
-            Update
-          </Button>
-        </Show>
         <Button variant="secondary" onPress={setUpAgain} disabled={step() !== null}>
           Set up again
         </Button>

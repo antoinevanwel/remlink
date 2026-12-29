@@ -8,7 +8,7 @@
 // the rest of remlink. Its link (link.ts), over
 // `ssh` or the runtime's own SSH client (ssh.ts), the first login with a
 // password (pairing.ts), the tablet's address on WiFi (wifi.ts), the server
-// installed or updated over that client (install.ts), an image or a video frame sent
+// installed over that client (install.ts), an image or a video frame sent
 // to it (send.ts), the tablet's gray made on the GPU (gray.ts), a SolidRT
 // subtree mirrored to the tablet (mirror.tsx) or captured as an image
 // (capture.tsx), the pen's strokes on the app's
@@ -23,7 +23,7 @@ export { createTabletLink, spawnSshProgram, type TabletLink, type TabletLinkOpti
 export { spawnSsh, type SshOptions, type SshOptionsFor } from "./ssh.ts"
 export { pairTablet, loginOptions, type PairOptions, type Pairing } from "./pairing.ts"
 export { findWifi, type Wifi, type WifiOptions } from "./wifi.ts"
-export { installServer, SERVER_VERSION, serverState, updateServer, type InstallOptions, type UpdateOptions } from "./install.ts"
+export { installServer, type InstallOptions } from "./install.ts"
 export { SetupError } from "./setup-error.ts"
 // What an app's glue around the link names, so it imports from here alone.
 export { USB_HOST, type InkArea, type Link, type LinkOptions, type LinkStatus, type ServerProcess, type Spawn, type SpawnTarget } from "../link.ts"

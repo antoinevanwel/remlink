@@ -202,6 +202,29 @@ sshTest("the installed files are complete, and a session can start them", async 
   expect(await text(run("new/remlink/run.sh").stdout)).toBe("runs\n")
 })
 
+sshTest("a link installs what is missing, and connects to it", async ({ host, options, path, state }, app) => {
+  let remoteCommand = path("1.2.3/run.sh")
+  let link!: TabletLink
+  await app.mount(() => {
+    link = createTabletLink({
+      hosts: () => [host],
+      spawn: spawnSsh(options),
+      remoteCommand,
+      log: () => {},
+      // The launcher of these tests, with its files in the folder above.
+      install: (at, signal) => installFiles(at, options, { server: SERVER, launcher: bytes(LAUNCHER.replace('$(dirname "$0")', '$(dirname "$0")/..')) }, { remoteCommand, signal }),
+    })
+    return <view />
+  })
+  let hello = new Promise(resolve => link.onHello(resolve))
+  link.connect()
+  await hello
+  expect(await sh('ls "$1"', path("1.2.3"))).toBe("remlink-server\nrun.sh")
+  link.disconnect()
+  await app.advance(1600)
+  expect(await state(2)).toBe("started restored")
+})
+
 sshTest("installServer installs the server and the launcher of this package", async ({ host, options, path }) => {
   await installServer(host, options, { remoteCommand: path("new/run.sh") })
   let read = async (name: string) => new Uint8Array(await file(path(name)).arrayBuffer())

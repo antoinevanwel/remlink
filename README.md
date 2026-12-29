@@ -362,11 +362,17 @@ and the server.
 sh node_modules/remlink/device/deploy.sh [host]
 ```
 
-The script copies the server from the package to `/home/root/remlink` on the
-tablet.
+The script copies the server from the package to
+`/home/root/remlink/<version>` on the tablet. Each version of remlink has a
+folder of its own, and an app always uses the server of its own version. Thus run
+the script again after each update of remlink. The link can also do this, with
+its option [`install`](docs/api/link.md#linkoptions).
+
+Old versions stay on the tablet. Each one uses approximately 130 KB. To remove
+one, delete its folder.
 
 A SolidRT app can also
-[install the server itself](docs/solidrt.md#set-up-a-new-tablet).
+[install the server itself](docs/solidrt.md#install-the-server).
 
 The script uses the first of these hosts that you set:
 
@@ -401,6 +407,9 @@ of `device/run.sh` gives the details.
 3. If you see `cannot restore xochitl's screen`, sessions still work. But
    xochitl restarts after each session, with the loading screen and the
    passcode.
+
+If the server does not start after a firmware update, install a newer version of
+remlink. Update each app that uses remlink.
 
 The screen modes can also change. [DEVELOPMENT.md](DEVELOPMENT.md#check-the-screen-modes)
 tells how to check them.

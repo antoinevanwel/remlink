@@ -4,7 +4,7 @@ This protocol connects an app on the computer to `remlink-server` on the
 tablet. It uses the stdin and stdout of one SSH session:
 
 ```sh
-ssh root@10.11.99.1 /home/root/remlink/run.sh
+ssh root@10.11.99.1 /home/root/remlink/<version>/run.sh
 ```
 
 The server writes only frames to stdout. It writes its logs to stderr.

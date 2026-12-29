@@ -11,6 +11,7 @@
 // The caller supplies `spawn`, which starts the session (`ssh`, or a fake
 // in tests: remlink/testing); status changes go to onStatus listeners.
 
+import pkg from "../package.json" with { type: "json" }
 import {
   FrameDecoder,
   encodeBye,
@@ -60,12 +61,19 @@ export type SpawnTarget = {
  */
 export type Spawn = (target: SpawnTarget) => ServerProcess
 
-/** The status of a link. In the `error` state, the link tries again after 3 s. */
+/**
+ * The status of a link. In the `error` state, the link tries again after 3 s.
+ *
+ * `installing` occurs only with the option `install` of the link. The `code`
+ * `"not-installed"` tells that a tablet answered, but does not have the server
+ * of this version. Other errors have no code.
+ */
 export type LinkStatus =
   | { state: "idle" }
   | { state: "connecting"; host: string }
+  | { state: "installing"; host: string }
   | { state: "connected"; host: string; hello: Hello }
-  | { state: "error"; message: string }
+  | { state: "error"; message: string; code?: "not-installed" }
 
 /** The options of {@link createLink}. */
 export type LinkOptions = {
@@ -80,6 +88,15 @@ export type LinkOptions = {
   remoteCommand?: string
   /** Gets the log lines of the server. The default is `console.log`. */
   log?: (line: string) => void
+  /**
+   * Installs the server on `host`, if the tablet does not have it. The link
+   * then connects. In a SolidRT app, use `installServer` of `remlink/solidrt`.
+   *
+   * The link calls this one time for each host after `connect()`, and again
+   * only after a connection. If the promise rejects, the link shows the message
+   * in its status. `disconnect()` and `dispose()` abort `signal`.
+   */
+  install?: (host: string, signal: AbortSignal) => Promise<void>
   /**
    * Tells your user how to install the server, for example "run `myapp
    * tablet-setup`". The link adds it to the error when the tablet has no
@@ -99,8 +116,14 @@ export type Link = ReturnType<typeof createLink>
 
 /** The USB address of each reMarkable, for the `root` user. */
 export const USB_HOST = "root@10.11.99.1"
-/** The path of the launcher on the tablet. It is the default of `remoteCommand`. */
-export const REMOTE_RUN = "/home/root/remlink/run.sh"
+/**
+ * The path of the launcher on the tablet. It is the default of `remoteCommand`.
+ *
+ * Each version of remlink has a folder of its own. Thus an app always starts the
+ * server that it was built with, also when a different app on the same tablet
+ * uses a different version.
+ */
+export const REMOTE_RUN: string = `/home/root/remlink/${pkg.version}/run.sh`
 // run.sh may wait for a previous session to restore the stock UI and for
 // that UI to settle before it can start the server: allow for it.
 const HELLO_TIMEOUT_MS = 60000
@@ -120,6 +143,9 @@ type Session = {
   contacts: Map<number, TouchSample>
   pen: PenSample | null
 }
+
+/** How the try of one host ended. `missing`: the tablet answered, but has no server of this version. */
+type Attempt = { connected: boolean; missing?: boolean; error?: string }
 
 /** Calls `onLine` with every line of `stream`. */
 async function readLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void) {
@@ -167,6 +193,8 @@ export function createLink(options: LinkOptions) {
   // Each connect() starts a new run; a run left over from before a
   // disconnect() sees its id is stale and stops, so two never overlap.
   let runId = 0
+  // Stops the installation in progress, when the run that started it ends.
+  let installation: AbortController | null = null
   // The newest session. One that disconnect() has told to quit may still be
   // winding down beside it: each keeps to its own process and ACKs.
   let session: Session | null = null
@@ -196,7 +224,7 @@ export function createLink(options: LinkOptions) {
   }
 
   /** Runs one SSH session on `host`, to its end. `live` turns false when disconnect() has given the run up. */
-  async function attempt(host: string, live: () => boolean): Promise<{ connected: boolean; error?: string }> {
+  async function attempt(host: string, live: () => boolean): Promise<Attempt> {
     let sshArgs = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=3", host, remoteCommand]
     let proc: ServerProcess
     try {
@@ -269,33 +297,64 @@ export function createLink(options: LinkOptions) {
     for (let resolve of mine.acks.values()) resolve(false)
     mine.acks.clear()
     if (gotHello) return { connected: true }
-    // 255 is a failure of ssh itself: a name or a key file it did not find is
-    // not a missing server.
-    let error =
-      exit.code === 127 || (exit.code !== 255 && /No such file|not found/.test(lastLine))
-        ? `remlink server not installed on the tablet${options.installHint ? `: ${options.installHint}` : ""}`
-        : failure || lastLine || `ssh exited with ${exit.code ?? exit.signal}`
-    return { connected: false, error: `${host}: ${error}` }
+    // The code of a shell that does not find the launcher, and of a launcher
+    // that does not find the server (run.sh). Not the text: a server that does
+    // not find a library, after a firmware update, is there.
+    if (exit.code === 127) {
+      return { connected: false, missing: true, error: `${host}: remlink server not installed on the tablet${options.installHint ? `: ${options.installHint}` : ""}` }
+    }
+    return { connected: false, error: `${host}: ${failure || lastLine || `ssh exited with ${exit.code ?? exit.signal}`}` }
+  }
+
+  /** Installs the server on `host`. Returns why it failed, or null. */
+  async function install(host: string): Promise<string | null> {
+    let mine = (installation = new AbortController())
+    setStatus({ state: "installing", host })
+    try {
+      await options.install!(host, mine.signal)
+      return null
+    } catch (e) {
+      return `${host}: ${e instanceof Error ? e.message : e}`
+    } finally {
+      if (installation === mine) installation = null
+    }
   }
 
   async function loop(id: number) {
     let live = () => wanted && id === runId
+    // The hosts where an installation was tried, and why it failed: once is
+    // enough, or a full tablet gets the files again every 3 s.
+    let installs = new Map<string, string | null>()
     while (live()) {
       let errors: string[] = []
+      let missing = false
       for (let host of options.hosts()) {
         if (!live()) return
         setStatus({ state: "connecting", host })
         let r = await attempt(host, live)
         if (!live()) break
+        if (r.missing && options.install && !installs.has(host)) {
+          let failed = await install(host)
+          if (!live()) break
+          installs.set(host, failed)
+          if (!failed) {
+            setStatus({ state: "connecting", host })
+            r = await attempt(host, live)
+            if (!live()) break
+          }
+        }
         if (r.connected) {
+          installs.clear()
           // The link dropped: say so, then start over from the first host.
           errors = [`${host}: connection lost`]
           break
         }
-        if (r.error) errors.push(r.error)
+        if (r.missing) missing = true
+        let error = (r.missing && installs.get(host)) || r.error
+        if (error) errors.push(error)
       }
       if (!live()) break
-      if (errors.length) setStatus({ state: "error", message: errors.join("; ") })
+      if (errors.length) setStatus({ state: "error", message: errors.join("; "), ...(missing && { code: "not-installed" }) })
       await new Promise<void>(r => setTimeout(() => r(), RETRY_MS))
     }
     if (id === runId) setStatus({ state: "idle" })
@@ -329,8 +388,6 @@ export function createLink(options: LinkOptions) {
   }
 
   return {
-    /** The path of the launcher on the tablet, from the options. */
-    remoteCommand,
     /** Returns the current status. */
     status: () => status,
     /** Tells if the state is `connected`. */
@@ -384,6 +441,7 @@ export function createLink(options: LinkOptions) {
     disconnect() {
       wanted = false
       runId++
+      installation?.abort(new Error("the link was disconnected"))
       let leaving = session
       if (leaving) release(leaving)
       setStatus({ state: "idle" })
@@ -399,8 +457,8 @@ export function createLink(options: LinkOptions) {
       disposed = true
       wanted = false
       runId++
+      installation?.abort(new Error("the link was disposed"))
       session?.proc.kill()
-      // For who still waits on the link, such as an update.
       if (status.state !== "idle") setStatus({ state: "idle" })
     },
     /**

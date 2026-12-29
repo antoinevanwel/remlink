@@ -51,7 +51,7 @@ test("the app's install hint is in the error of a tablet without the server", as
   link().connect()
   await app.until(() => link().status().state === "error")
   let hint = "remlink server not installed on the tablet: run `myapp setup`"
-  expect(link().status()).toEqual({ state: "error", message: `usb: ${hint}; wifi: ${hint}` })
+  expect(link().status()).toEqual({ state: "error", message: `usb: ${hint}; wifi: ${hint}`, code: "not-installed" })
 })
 
 test("hosts is read at every connect", async app => {

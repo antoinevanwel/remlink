@@ -102,8 +102,8 @@ export async function pairWith(auth: Auth, options: Omit<PairOptions, "password"
 }
 
 /**
- * Gives the options for {@link spawnSsh}, {@link installServer},
- * {@link updateServer} and {@link findWifi}. They are the same by USB and by
+ * Gives the options for {@link spawnSsh}, {@link installServer} and
+ * {@link findWifi}. They are the same by USB and by
  * WiFi.
  */
 export function loginOptions(pairing: Pairing): SshOptions {

@@ -25,6 +25,14 @@
 # - Two sessions overlapping (a reconnect while the previous session is
 #   still restoring xochitl) would stop xochitl mid-start. Sessions are
 #   serialized with a lock; a new one asks the old server to quit first.
+#
+# Each version of remlink has this script and its server in a folder of its own,
+# and apps with different versions use the same tablet. What one version must
+# find of another can thus never change:
+# - the lock file (LOCK below): who has it is the only one to touch xochitl,
+#   and leaves it running;
+# - the name of the server's process, remlink-server, and SIGTERM, which makes
+#   it draw xochitl's screen back and quit.
 DIR=$(cd "$(dirname "$0")" && pwd)
 LOCK=/tmp/remlink.lock
 SETTLE_S=15
@@ -34,6 +42,13 @@ SETTLE_S=15
 trap '' PIPE
 
 log() { echo "run.sh: $*" >&2; }
+
+# The code of a shell that does not find a program: the link then knows that the
+# server is not installed. Before anything is done to xochitl.
+if [ ! -x "$DIR/remlink-server" ]; then
+    log "no remlink-server in $DIR"
+    exit 127
+fi
 
 # Ask a previous session's server to quit; its run.sh restores xochitl and
 # releases the lock, which we then wait for.
@@ -116,3 +131,7 @@ fi
 QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS="rotate=180:invertx" \
 QT_QUICK_BACKEND=epaper \
     "$DIR/remlink-server" -platform epaper "$@"
+CODE=$?
+# 127 is also the code of a server that does not find a library: it is installed.
+[ $CODE = 127 ] && CODE=126
+exit $CODE

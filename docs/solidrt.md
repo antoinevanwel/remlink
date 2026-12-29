@@ -15,7 +15,7 @@ tablet. It gives you these parts:
 
 To install remlink and the server, first do steps 1 to 3 of the
 [quick start](../README.md#quick-start). Your app can also
-[install the server itself](#set-up-a-new-tablet). The [API reference](api/solidrt.md)
+[install the server itself](#install-the-server). The [API reference](api/solidrt.md)
 describes all functions and options.
 
 ## Contents
@@ -24,7 +24,7 @@ describes all functions and options.
 - [Show a page on the tablet](#show-a-page-on-the-tablet)
 - [Connect without the ssh program](#connect-without-the-ssh-program)
 - [Set up a new tablet](#set-up-a-new-tablet)
-- [Update the server](#update-the-server)
+- [Install the server](#install-the-server)
 - [Use the pen and touch input](#use-the-pen-and-touch-input)
 - [Get the page as an image](#get-the-page-as-an-image)
 - [Send an image or a video frame](#send-an-image-or-a-video-frame)
@@ -109,13 +109,13 @@ come back. Call `close()` of the child or of the session.
 ## Set up a new tablet
 
 These functions set up a tablet from the app. The user needs only the USB cable
-and the password of the tablet.
+and the password of the tablet. After that, the link can
+[install the server](#install-the-server).
 
 | Function | Description |
 |---|---|
 | [`pairTablet`](api/solidrt.md#pairtablet) | Logs in with the password, and adds a key of the app to the tablet. |
 | [`loginOptions`](api/solidrt.md#loginoptions) | Gives the options for the other functions. |
-| [`installServer`](api/solidrt.md#installserver) | Copies the server to the tablet. |
 | [`findWifi`](api/solidrt.md#findwifi) | Finds the WiFi address of the tablet, and logs in there as a test. |
 
 [`examples/setup.tsx`](../examples/setup.tsx) is a complete app with a setup
@@ -123,15 +123,13 @@ screen. Copy it, and change the texts and the style. These are the steps:
 
 ```ts
 import { file } from "flux:fs"
-import { findWifi, installServer, pairTablet, loginOptions, USB_HOST } from "remlink/solidrt"
+import { findWifi, loginOptions, pairTablet } from "remlink/solidrt"
 
 async function setUp(password: string) {
   let pairing = await pairTablet({ password, comment: "my app" })
   await file("tablet.json").write(JSON.stringify(pairing), { private: true, atomic: true })
 
-  let ssh = loginOptions(pairing)
-  await installServer(USB_HOST, ssh)
-  let wifi = await findWifi(ssh, { turnOn: true })
+  let wifi = await findWifi(loginOptions(pairing), { turnOn: true })
   return wifi.address // null: use only USB. `wifi.reason` tells why.
 }
 ```
@@ -148,7 +146,6 @@ async function setUp(password: string) {
 - For a different host, you must give the option `hostKey`.
 - To pair again, give the old pairing as the option `pairing`. The tablet then
   gets no second key.
-- The server is a part of the app. The installation does not need the internet.
 
 ### Use WiFi
 
@@ -180,44 +177,42 @@ The errors have a `code`, so that your app can use its own words:
 | `SshError` | `host-key` | This is not the tablet of the pairing. |
 | `SshError` | `disconnected` | The connection stopped. |
 | `SetupError` | `pair` | The tablet did not take the key. |
-| `SetupError` | `copy` | The tablet did not take the server. It keeps the server that it had. |
-| `SetupError` | `start` | The new server is on the tablet, but the link did not connect to it. |
+| `SetupError` | `copy` | The tablet did not take the files of the server. Only `installServer` gives this error. |
 
 Import `SshError` from `flux:ssh`, and `SetupError` from `remlink/solidrt`.
 
-## Update the server
+## Install the server
 
-A new version of remlink can have a new server. `serverState` compares the
-server on the tablet with the server in your app. Offer an update only for
-`"older"`. A `"newer"` server comes from a different app, and it also works with
-your app.
+The server is a part of your app. Give the link the option `install`. The link
+then installs the server when the tablet does not have it:
 
 ```ts
-import { serverState, updateServer, type SshOptionsFor } from "remlink/solidrt"
+import { createTabletLink, installServer, spawnSsh, USB_HOST, type SshOptionsFor } from "remlink/solidrt"
 
-function needsUpdate() {
-  let status = tablet.status()
-  return status.state === "connected" && serverState(status.hello) === "older"
-}
-
-// For an "Update" button. `ssh` is the same as for spawnSsh.
-async function update(ssh: SshOptionsFor) {
-  let hello = await updateServer(tablet, ssh, { signal: AbortSignal.timeout(120_000) })
-  console.log("The tablet has server", hello.server)
+function connectTo(ssh: SshOptionsFor) {
+  let tablet = createTabletLink({
+    hosts: () => [USB_HOST],
+    spawn: spawnSsh(ssh),
+    install: (host, signal) => installServer(host, ssh, { signal }),
+  })
+  tablet.connect()
+  return tablet
 }
 ```
 
-`updateServer` installs the server and connects again. It resolves when the new
-server has started. The screen is then blank, and the mirror sends the page.
+This occurs at the first connection, and after an update of your app to a new
+version of remlink. It takes a short time and does not need the internet. The
+status of the link is then `installing`.
 
-These features need a server with a minimum `proto`. The app finds it in
-`status.hello.proto`:
-
-| Feature | `proto` | Server |
-|---|---|---|
-| Touch input | 2 | 0.3.0 |
-| Ink areas: `inkArea`, and targets without ink | 3 | 0.3.0 |
-| The option `ink` of the mirror | 4 | 0.10.0 |
+- Each version of remlink has a folder of its own on the tablet. Your app always
+  uses the server that it was built with. It does not change the server of a
+  different app.
+- If the installation fails, the status is `error` with the code
+  `"not-installed"`. The link does not try the installation again before the next
+  `connect()`.
+- Without the option `install`, the link gives the same code. Your app can then
+  ask the user, call `installServer`, and wait for the link to try again.
+- Old versions stay on the tablet. Each one uses approximately 130 KB.
 
 ## Use the pen and touch input
 

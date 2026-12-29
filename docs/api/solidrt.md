@@ -320,18 +320,25 @@ function installServer(
 ): Promise<void>;
 ```
 
-Installs the server on the tablet, or updates it. The server is a part of
-the app, so this does not need the internet. It does not need an `ssh`
+Installs the server of this version of remlink on the tablet. The server is a
+part of the app, so this does not need the internet. It does not need an `ssh`
 program, so it also works on iOS and Android.
+
+Give it to the link as the option `install`. The link then installs the server
+when the tablet does not have it:
+
+```ts
+install: (host, signal) => installServer(host, ssh, { signal })
+```
 
 `host` and `ssh` are the same as for the link and [spawnSsh](#spawnssh). The
 promise rejects with an `SshError` of `flux:ssh` if the login fails or the
 connection drops, and with a [SetupError](#setuperror) if the tablet does not take
-the files. The tablet then keeps the server that it had.
+the files. Then nothing on the tablet has changed.
 
-You can call the function during a session. The new server starts at the
-next connection. To install and connect again in one step, use
-[updateServer](#updateserver).
+Each version has a directory of its own, so this does not change the server of
+a different app. If the tablet has this version already, the function replaces
+it. A session that runs continues.
 
 #### Parameters
 
@@ -344,99 +351,6 @@ next connection. To install and connect again in one step, use
 #### Returns
 
 `Promise`\<`void`\>
-
-***
-
-### serverState()
-
-```ts
-function serverState(hello: Pick<Hello, "server">): "current" | "older" | "newer";
-```
-
-Compares the server on the tablet with [SERVER\_VERSION](#server_version). Offer an
-update only for `"older"`. A `"newer"` server comes from an app with a newer
-remlink, and it also works with this app.
-
-A version that is not three numbers, such as `"fake"` of `fakeServer()`,
-gives `"current"`.
-
-#### Parameters
-
-| Parameter | Type |
-| ------ | ------ |
-| `hello` | `Pick`\<[`Hello`](protocol.md#hello), `"server"`\> |
-
-#### Returns
-
-`"current"` \| `"older"` \| `"newer"`
-
-***
-
-### updateServer()
-
-```ts
-function updateServer(
-   link: {
-  remoteCommand: string;
-  onStatus(fn: (status: LinkStatus) => void): () => boolean;
-  onPen(fn: (samples: PenSample[]) => void): () => boolean;
-  onTouch(fn: (samples: TouchSample[]) => void): () => boolean;
-  onHello(fn: (hello: Hello) => void): () => boolean;
-  connect(): void;
-  disconnect(): void;
-  dispose(): void;
-  setInk(area: InkArea): void;
-  clear(waveform: Waveform): Promise<boolean>;
-  sendImage: (rect: Rect, data: Uint8Array, encoding: Encoding, waveform: Waveform) => Promise<boolean>;
-  sendPage: (zlibGray: Uint8Array, width: number, height: number, waveform: Waveform) => Promise<boolean>;
-  status: SourceAccessor<LinkStatus>;
-  isConnected: () => boolean;
-  hellos: SourceAccessor<number>;
-}, 
-   ssh: SshOptionsFor, 
-   options?: UpdateOptions
-): Promise<Hello>;
-```
-
-Installs the server on the tablet that `link` is connected to, and connects
-again. The screen of the tablet is then blank, as after each connection.
-
-`ssh` is the same as for [spawnSsh](#spawnssh). The path on the tablet is the
-`remoteCommand` of the link.
-
-Resolves when the new server has sent its HELLO. Rejects with the errors of
-[installServer](#installserver), and with a [SetupError](#setuperror) with the code `"start"`
-if the first connection after the installation fails. The link then tries
-again, as after each error, and can still connect. If you call `disconnect()`
-during the update, or the link stops with its component, the promise also
-rejects with `"start"`, and the link stays disconnected.
-
-#### Parameters
-
-| Parameter | Type | Description |
-| ------ | ------ | ------ |
-| `link` | \{ `remoteCommand`: `string`; `onStatus`(`fn`: (`status`: [`LinkStatus`](link.md#linkstatus)) => `void`): () => `boolean`; `onPen`(`fn`: (`samples`: [`PenSample`](protocol.md#pensample)[]) => `void`): () => `boolean`; `onTouch`(`fn`: (`samples`: [`TouchSample`](protocol.md#touchsample)[]) => `void`): () => `boolean`; `onHello`(`fn`: (`hello`: [`Hello`](protocol.md#hello)) => `void`): () => `boolean`; `connect`(): `void`; `disconnect`(): `void`; `dispose`(): `void`; `setInk`(`area`: [`InkArea`](link.md#inkarea)): `void`; `clear`(`waveform`: [`Waveform`](protocol.md#waveform-1)): `Promise`\<`boolean`\>; `sendImage`: (`rect`: [`Rect`](protocol.md#rect), `data`: `Uint8Array`, `encoding`: [`Encoding`](protocol.md#encoding-1), `waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\>; `sendPage`: (`zlibGray`: `Uint8Array`, `width`: `number`, `height`: `number`, `waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\>; `status`: `SourceAccessor`\<[`LinkStatus`](link.md#linkstatus)\>; `isConnected`: () => `boolean`; `hellos`: `SourceAccessor`\<`number`\>; \} | - |
-| `link.remoteCommand` | `string` | The path of the launcher on the tablet, from the options. |
-| `link.onStatus` | (`fn`: (`status`: [`LinkStatus`](link.md#linkstatus)) => `void`) => () => `boolean` | Calls `fn` with each new status. |
-| `link.onPen` | (`fn`: (`samples`: [`PenSample`](protocol.md#pensample)[]) => `void`) => () => `boolean` | Calls `fn` with each batch of pen samples. If the link drops or you call `disconnect()` while the pen is on or near the screen, `fn` gets one more sample. That sample has `cancelled` set, and `touching` and `inRange` are `false`. Thus each stroke has an end. |
-| `link.onTouch` | (`fn`: (`samples`: [`TouchSample`](protocol.md#touchsample)[]) => `void`) => () => `boolean` | Calls `fn` with each batch of touch samples. A hand that rests on the screen also gives samples. Use `PalmFilter` to remove them. If the link drops or you call `disconnect()` while a contact is down, the contact gets a last sample with `cancelled` set. The finger did not lift, so this is not a tap. |
-| `link.onHello` | (`fn`: (`hello`: [`Hello`](protocol.md#hello)) => `void`) => () => `boolean` | Calls `fn` after each connection. The screen is then blank, so send the page here. |
-| `link.connect` | () => `void` | Connects. If the link drops, it connects again until you stop it. After `dispose()`, it does nothing. |
-| `link.disconnect` | () => `void` | Tells the server to quit. The tablet's own UI comes back. If `ssh` does not stop, the link kills it. |
-| `link.dispose` | () => `void` | Kills the session immediately. It does not tell the server to quit first. Use it for teardown: the link does not connect again. |
-| `link.setInk` | (`area`: [`InkArea`](link.md#inkarea)) => `void` | Sets where the server draws the ink: on the full screen (`true`, the default), nowhere (`false`), or only in a list of rectangles. With rectangles, the server draws a stroke only if it starts in a rectangle. It draws only the parts that stay in the rectangles. `onPen` always gets all samples. You can call this at any time. The link keeps the setting and sends it to each server. A server with a `proto` before 3 does not know rectangles, and draws on the full screen. |
-| `link.clear` | (`waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | Makes the screen white. Resolves to `true` when the command is sent, because the server does not acknowledge it. Resolves to `false` when there is no link. |
-| `link.sendImage` | (`rect`: [`Rect`](protocol.md#rect), `data`: `Uint8Array`, `encoding`: [`Encoding`](protocol.md#encoding-1), `waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | - |
-| `link.sendPage?` | (`zlibGray`: `Uint8Array`, `width`: `number`, `height`: `number`, `waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | Sends an image to the full screen. `zlibGray` is gray, compressed with zlib. Resolves to the same values as `sendImage`. |
-| `link.status` | `SourceAccessor`\<[`LinkStatus`](link.md#linkstatus)\> | A signal with the current status. |
-| `link.isConnected?` | () => `boolean` | Tells if the state is `connected`. It reads the `status` signal. |
-| `link.hellos` | `SourceAccessor`\<`number`\> | A signal with the number of connections. The mirror uses it to send the page again. |
-| `ssh` | [`SshOptionsFor`](#sshoptionsfor) | - |
-| `options?` | [`UpdateOptions`](#updateoptions) | - |
-
-#### Returns
-
-`Promise`\<[`Hello`](protocol.md#hello)\>
 
 ***
 
@@ -466,7 +380,6 @@ program: use [spawnSsh](#spawnssh) there.
 
 ```ts
 function createTabletLink(options: TabletLinkOptions): {
-  remoteCommand: string;
   onStatus(fn: (status: LinkStatus) => void): () => boolean;
   onPen(fn: (samples: PenSample[]) => void): () => boolean;
   onTouch(fn: (samples: TouchSample[]) => void): () => boolean;
@@ -504,7 +417,6 @@ list`.
 
 | Name | Type | Description |
 | ------ | ------ | ------ |
-| `remoteCommand` | `string` | The path of the launcher on the tablet, from the options. |
 | `onStatus()` | (`fn`: (`status`: [`LinkStatus`](link.md#linkstatus)) => `void`) => () => `boolean` | Calls `fn` with each new status. |
 | `onPen()` | (`fn`: (`samples`: [`PenSample`](protocol.md#pensample)[]) => `void`) => () => `boolean` | Calls `fn` with each batch of pen samples. If the link drops or you call `disconnect()` while the pen is on or near the screen, `fn` gets one more sample. That sample has `cancelled` set, and `touching` and `inRange` are `false`. Thus each stroke has an end. |
 | `onTouch()` | (`fn`: (`samples`: [`TouchSample`](protocol.md#touchsample)[]) => `void`) => () => `boolean` | Calls `fn` with each batch of touch samples. A hand that rests on the screen also gives samples. Use `PalmFilter` to remove them. If the link drops or you call `disconnect()` while a contact is down, the contact gets a last sample with `cancelled` set. The finger did not lift, so this is not a tap. |
@@ -586,8 +498,8 @@ key.
 function loginOptions(pairing: Pairing): SshOptions;
 ```
 
-Gives the options for [spawnSsh](#spawnssh), [installServer](#installserver),
-[updateServer](#updateserver) and [findWifi](#findwifi). They are the same by USB and by
+Gives the options for [spawnSsh](#spawnssh), [installServer](#installserver) and
+[findWifi](#findwifi). They are the same by USB and by
 WiFi.
 
 #### Parameters
@@ -738,14 +650,13 @@ reason.
 
 ### SetupError
 
-What goes wrong on the tablet during the setup or an update. The errors of
+What goes wrong on the tablet during the setup. The errors of
 the connection and the login are an `SshError` of `flux:ssh`.
 
 | `code` | Meaning |
 |---|---|
 | `"pair"` | The tablet did not take the key of the app. |
-| `"copy"` | The tablet did not take the files of the server, for example because its storage is full. It keeps the server that it had. |
-| `"start"` | The new server is on the tablet, but the link did not connect to it. |
+| `"copy"` | The tablet did not take the files of the server, for example because its storage is full. |
 
 #### Extends
 
@@ -756,14 +667,14 @@ the connection and the login are an `SshError` of `flux:ssh`.
 ##### Constructor
 
 ```ts
-new SetupError(code: "start" | "pair" | "copy", message: string): SetupError;
+new SetupError(code: "pair" | "copy", message: string): SetupError;
 ```
 
 ###### Parameters
 
 | Parameter | Type |
 | ------ | ------ |
-| `code` | `"start"` \| `"pair"` \| `"copy"` |
+| `code` | `"pair"` \| `"copy"` |
 | `message` | `string` |
 
 ###### Returns
@@ -802,23 +713,11 @@ Indicates whether the argument provided is a built-in Error instance or not.
 
 | Property | Modifier | Type | Inherited from |
 | ------ | ------ | ------ | ------ |
-| <a id="property-code"></a> `code` | `readonly` | `"start"` \| `"pair"` \| `"copy"` | - |
+| <a id="property-code"></a> `code` | `readonly` | `"pair"` \| `"copy"` | - |
 | <a id="property-cause"></a> `cause?` | `public` | `unknown` | `Error.cause` |
 | <a id="property-name"></a> `name` | `public` | `string` | `Error.name` |
 | <a id="property-message"></a> `message` | `public` | `string` | `Error.message` |
 | <a id="property-stack"></a> `stack?` | `public` | `string` | `Error.stack` |
-
-## Variables
-
-### SERVER\_VERSION
-
-```ts
-const SERVER_VERSION: string = version;
-```
-
-The version of the server in this package, which [installServer](#installserver)
-installs. To compare it with the server on the tablet, use
-[serverState](#serverstate).
 
 ## References
 
@@ -1008,18 +907,8 @@ The options of [installServer](#installserver).
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-remotecommand"></a> `remoteCommand?` | `string` | The path of the launcher on the tablet, the same as the `remoteCommand` of the link. It must be an absolute path in a directory, without spaces and quotes. The server goes in the same directory. The default is `REMOTE_RUN` of `remlink/link`. |
+| <a id="property-remotecommand"></a> `remoteCommand?` | `string` | The path of the launcher on the tablet, the same as the `remoteCommand` of the link. It must be an absolute path in a directory, without spaces and quotes. The server goes in the same directory. The default is `REMOTE_RUN` of `remlink/link`, a directory for this version of remlink. |
 | <a id="property-signal"></a> `signal?` | `AbortSignal` | Stops the installation. The promise then rejects with the reason of the signal. |
-
-***
-
-### UpdateOptions
-
-```ts
-type UpdateOptions = Pick<InstallOptions, "signal">;
-```
-
-The options of [updateServer](#updateserver).
 
 ***
 
@@ -1083,7 +972,7 @@ The options of [createTabletMirror](#createtabletmirror).
 | <a id="property-region"></a> `region?` | [`Rect`](protocol.md#rect) \| (() => [`Rect`](protocol.md#rect)) | The part of the screen that the mirror uses, in the viewer's pixels. The default is the full screen. The mirror does not send pixels outside the region. The page still has the size of the full screen, but only the part in the region is visible. If you give a function, the mirror follows its signals. When the region changes, push `"all"`. |
 | <a id="property-waveform"></a> `waveform?` | [`Waveform`](protocol.md#waveform-1) | How the tablet refreshes a push. The default is `WAVEFORM.AUTO`, in grays. `WAVEFORM.MONO` is fast, but shows only black and white. Use it for a page that has no grays. |
 | <a id="property-pushonhello"></a> `pushOnHello?` | `boolean` | Pushes `"all"` after each connection, and at the mount if the link is already up. The default is `true`. It needs a link with `hellos`. Set it to `false` if your app must draw something else first. |
-| <a id="property-ink"></a> `ink?` | `Pick`\<[`TabletInk`](#tabletink), `"finished"` \| `"strokeArea"`\> | The ink on the page, from `createTabletInput` or `createTabletInk`. An area where a stroke is in progress then waits until the pen lifts, so a push does not remove a part of the stroke. The mirror also pushes the area of a stroke again, if the stroke came during a push. The ink must be in the viewer's pixels. Without this option, your app must do this itself. It needs a server with `proto` 4 or later. An older server can send a pen sample too late, and a push can then remove a part of a stroke. |
+| <a id="property-ink"></a> `ink?` | `Pick`\<[`TabletInk`](#tabletink), `"finished"` \| `"strokeArea"`\> | The ink on the page, from `createTabletInput` or `createTabletInk`. An area where a stroke is in progress then waits until the pen lifts, so a push does not remove a part of the stroke. The mirror also pushes the area of a stroke again, if the stroke came during a push. The ink must be in the viewer's pixels. Without this option, your app must do this itself. It needs `proto` 4 or later, as the server of this version has. An older server can send a pen sample too late, and a push can then remove a part of a stroke. |
 | <a id="property-onerror"></a> `onError?` | (`error`: `Error`) => `void` | Gets the error when a push fails, for example because the GPU cannot read the page. The mirror keeps the area for the next push. The default writes the error to the console. A link that drops is not an error. |
 
 ***

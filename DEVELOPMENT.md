@@ -78,6 +78,11 @@ bun run docs:api        # write docs/api/ again
   way. Change them together.
 - `tests/ssh.test.tsx` and `tests/setup.test.tsx` need `sshd` (OpenSSH) on the
   computer. Each test starts its own server on a free local port.
+- Apps with different versions of remlink use the same tablet. Do not change the
+  lock file, the name of the server process, or the effect of `SIGTERM`. The
+  comment at the top of `device/run.sh` gives the reason.
+- A mistake in `device/run.sh` stays on the tablet until each app has a new
+  version. Change this file only if necessary.
 - If you change the server, [build it](#build-the-server) again before you test
   or deploy.
 - The root `tsconfig.json` does not include `src/solidrt/` and `tests/`.
@@ -116,7 +121,9 @@ The package contains the server from `device/bin/`. If you change the server,
 bun run device:deploy [host]
 ```
 
-This deploys `device/bin/remlink-server`. The README tells
+This deploys `device/bin/remlink-server` to the folder of the version in
+`package.json`. The link does not replace a version that is on the tablet, so run
+this after each change of the server or of `run.sh`. The README tells
 [which host the script uses](README.md#deploy-the-server).
 
 ### Try the server

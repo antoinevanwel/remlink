@@ -95,8 +95,9 @@ export type TabletMirrorOptions = {
    * stroke again, if the stroke came during a push. The ink must be in the
    * viewer's pixels. Without this option, your app must do this itself.
    *
-   * It needs a server with `proto` 4 or later. An older server can send a pen
-   * sample too late, and a push can then remove a part of a stroke.
+   * It needs `proto` 4 or later, as the server of this version has. An older
+   * server can send a pen sample too late, and a push can then remove a part of
+   * a stroke.
    */
   ink?: Pick<TabletInk, "finished" | "strokeArea">
   /**

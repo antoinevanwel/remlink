@@ -78,3 +78,35 @@ for (let sh of SHELLS) {
     })
   }
 }
+
+for (let sh of SHELLS) {
+  test.skipIf(process.platform !== "linux")(`run.sh tells a missing server from one that does not run (${sh})`, () => {
+    let exit = (server: string | null) => {
+      let dir = mkdtempSync(join(tmpdir(), "remlink-run-sh-"))
+      dirs.push(dir)
+      let script = (name: string, body: string) => {
+        writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`)
+        chmodSync(join(dir, name), 0o755)
+      }
+      writeFileSync(join(dir, "run.sh"), RUN_SH.replace(/^LOCK=.*$/m, `LOCK=${dir}/lock`).replace(/^RESTORED=.*$/m, `RESTORED=${dir}/restored`))
+      writeFileSync(join(dir, "calls"), "")
+      script("pidof", "exit 1")
+      script("flock", "exit 0")
+      script("systemctl", `echo "$1" >> "${dir}/calls"\ncase "$*" in *ActiveEnterTimestampMonotonic*) echo 0 ;; is-active*) echo active ;; esac`)
+      if (server) script("remlink-server", server)
+      let run = Bun.spawnSync([...sh.split(" "), join(dir, "run.sh")], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, stdin: "ignore", timeout: 5000 })
+      return { code: run.exitCode, touched: readFileSync(join(dir, "calls"), "utf8") !== "" }
+    }
+    expect(exit(null)).toEqual({ code: 127, touched: false }) // xochitl is left alone
+    expect(exit("exit 127").code).toBe(126) // a library that is not there
+    expect(exit("exit 3").code).toBe(3)
+    expect(exit("exit 0").code).toBe(0)
+  })
+}
+
+test("what another version must find of a session does not change", () => {
+  // Apps with older versions stay in use on the same tablet: see run.sh.
+  expect(RUN_SH).toContain("\nLOCK=/tmp/remlink.lock\n")
+  expect(RUN_SH).toContain("pidof remlink-server")
+  expect(RUN_SH).toContain('"$DIR/remlink-server" -platform')
+})
