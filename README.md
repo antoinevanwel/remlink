@@ -45,7 +45,7 @@ bundler, or a loader such as `tsx`.
 1. Install the package:
 
    ```sh
-   bun add github:antoinevanwel/remlink#v0.7.0
+   bun add github:antoinevanwel/remlink#v0.8.0
    ```
 
 2. Connect the tablet by USB.
