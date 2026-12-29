@@ -152,6 +152,17 @@ for (let orientation of ["portrait", "landscape"] as const) {
   })
 }
 
+test("landscape: one of two ink areas is cleared, in the viewer's pixels", async app => {
+  let left = { x: 50, y: 500, w: 800, h: 400 }
+  let right = { x: 950, y: 500, w: 800, h: 400 }
+  let { input, pen } = await setup(app, "landscape", () => [left, right])
+  await pen([[100, 600], [300, 600]])
+  await pen([[1000, 600], [1200, 600]])
+  expect(input().clear(right)).toEqual({ x: 988, y: 588, w: 224, h: 24 })
+  await app.settle()
+  expect(input().finished().map(c => c.points)).toEqual([[100, 600, 300, 600]])
+})
+
 test("cleared mid-stroke, the stroke stays ink where it crosses a target", async app => {
   let { input, taps, pen } = await setup(app)
   await pen([[500, 130], [400, 130]], false)

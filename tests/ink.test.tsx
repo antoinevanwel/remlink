@@ -178,6 +178,97 @@ test("strokes in one batch are undone one by one; clear ends the history", async
   expect([ink.canUndo(), ink.canRedo(), ink.undo(), ink.redo()]).toEqual([false, false, null, null])
 })
 
+// Two areas to write in, one above the other.
+const TOP = { x: 100, y: 200, w: 800, h: 300 }
+const BOTTOM = { x: 100, y: 1000, w: 800, h: 300 }
+
+test("clear with an area removes the strokes that start in it, whole, and no others", async app => {
+  let { ink, draw, pushed } = await setup(app)
+  await draw([[200, 300], [400, 300]])
+  await draw([[200, 1100], [400, 1100]])
+  await draw([[600, 1100], [600, 400]]) // from the bottom into the top
+  await draw([[800, 400], [800, 1100]]) // from the top into the bottom
+  let area = ink.clear(BOTTOM)!
+  expect(area).toEqual({ x: 188, y: 388, w: 424, h: 724 })
+  let { rect, at } = await pushed(area)
+  expect(rect).toEqual(area)
+  expect([at(300, 1100), at(600, 700), at(600, 450)]).toEqual([255, 255, 255])
+  expect(ink.finished().map(c => c.points)).toEqual([[200, 300, 400, 300], [800, 400, 800, 1100]])
+  expect((await pushed()).at(800, 1050)).toBe(0)
+
+  expect(ink.clear(BOTTOM)).toBe(null)
+  expect(ink.clear([])).toBe(null)
+  // What is left is in the next area, and what is gone is not.
+  expect(ink.clear()).toEqual({ x: 188, y: 288, w: 624, h: 824 })
+  expect(ink.clear()).toBe(null)
+})
+
+test("clear takes more than one area", async app => {
+  let { ink, draw } = await setup(app)
+  await draw([[200, 300], [400, 300]])
+  await draw([[200, 700], [400, 700]])
+  await draw([[200, 1100], [400, 1100]])
+  expect(ink.clear([TOP, BOTTOM])).toEqual({ x: 188, y: 288, w: 224, h: 824 })
+  await app.settle()
+  expect(ink.finished().map(c => c.points)).toEqual([[200, 700, 400, 700]])
+})
+
+test("the strokes outside a cleared area keep their undo and redo, in order", async app => {
+  let { ink, draw } = await setup(app)
+  // Top and bottom in turn: 210, 1010, 220, 1020, 230, 1030.
+  for (let i of [10, 20, 30]) for (let r of [TOP, BOTTOM]) await draw([[200, r.y + i], [400, r.y + i]])
+  for (let i = 0; i < 4; i++) ink.undo() // leaves 210 and 1010
+  let ys = async () => {
+    await app.settle()
+    return ink.finished().map(c => c.points[1])
+  }
+  // The undone strokes count too: their ink can still be on the tablet.
+  expect(ink.clear(BOTTOM)).toEqual({ x: 188, y: 998, w: 224, h: 44 })
+  expect(await ys()).toEqual([210])
+  expect([ink.canUndo(), ink.canRedo()]).toEqual([true, true])
+  ink.redo()
+  expect(await ys()).toEqual([210, 220])
+  ink.redo()
+  expect(await ys()).toEqual([210, 220, 230])
+  expect([ink.canRedo(), ink.redo()]).toEqual([false, null])
+  for (let left of [[210, 220], [210], []]) {
+    ink.undo()
+    expect(await ys()).toEqual(left)
+  }
+  expect([ink.canUndo(), ink.undo()]).toEqual([false, null])
+  // An undone stroke stays in the area of a later clear.
+  expect(ink.clear()).toEqual({ x: 188, y: 198, w: 224, h: 44 })
+})
+
+test("an area cleared mid-stroke leaves a stroke that started outside it", async app => {
+  let { ink, draw } = await setup(app)
+  await draw([[200, 1100], [400, 1100]])
+  await draw([[500, 300], [500, 1100]], {}, false) // now in the bottom
+  expect(ink.clear(BOTTOM)).toEqual({ x: 188, y: 1088, w: 224, h: 24 })
+  await app.settle()
+  expect(ink.live()?.points).toEqual([500, 300, 500, 1100])
+  expect(ink.strokeArea()).toEqual({ x: 488, y: 288, w: 24, h: 824 })
+  await draw([[600, 1100]])
+  expect(ink.finished().map(c => c.points)).toEqual([[500, 300, 500, 1100, 600, 1100]])
+  expect(ink.clear()).toEqual({ x: 488, y: 288, w: 124, h: 824 })
+})
+
+test("an area cleared mid-stroke clears a stroke that started in it, and the rest of it the next time", async app => {
+  let { ink, draw } = await setup(app)
+  await draw([[200, 300], [400, 300]])
+  await draw([[500, 1100], [500, 700]], {}, false)
+  expect(ink.clear(BOTTOM)).toEqual({ x: 488, y: 688, w: 24, h: 424 })
+  await app.settle()
+  expect(ink.live()).toBe(null)
+  expect(ink.clear(BOTTOM)).toBe(null)
+  // The rest is all outside the area: the pen-down decides.
+  await draw([[500, 600], [500, 550]])
+  expect(ink.finished().map(c => c.points)).toEqual([[200, 300, 400, 300], [500, 600, 500, 550]])
+  expect(ink.clear(BOTTOM)).toEqual({ x: 488, y: 538, w: 24, h: 174 })
+  await app.settle()
+  expect(ink.finished().map(c => c.points)).toEqual([[200, 300, 400, 300]])
+})
+
 test("undo with the pen down takes the stroke before, and leaves the one in progress", async app => {
   let { ink, draw } = await setup(app)
   await draw([[200, 300], [400, 300]])

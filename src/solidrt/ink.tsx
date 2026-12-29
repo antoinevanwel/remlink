@@ -12,14 +12,23 @@
 
 import { createSignal, For, Show } from "solid-js"
 import type { PenSample, Rect } from "../protocol.ts"
-import { union } from "../rect.ts"
+import { inRect, union } from "../rect.ts"
 import { ERASER_WIDTH, inkBox, StrokeBuilder, type Chunk, type Hover } from "../strokes.ts"
 
 /** The strokes that {@link createTabletInk} keeps. */
 export type TabletInk = ReturnType<typeof createTabletInk>
 
-/** A whole stroke, pen-down to lift, and the area the server's ink of it can cover. */
-type Stroke = { chunks: Chunk[]; area: Rect | null }
+/**
+ * A whole stroke, pen-down to lift: the point where the pen went down, also
+ * when a clear took the first part away, and the area the server's ink of it
+ * can cover.
+ */
+type Stroke = { x: number; y: number; chunks: Chunk[]; area: Rect | null }
+
+/** The area of all the strokes together. */
+function areaOf(strokes: Stroke[]): Rect | null {
+  return strokes.reduce<Rect | null>((area, s) => union(area, s.area), null)
+}
 
 /**
  * Keeps the pen strokes, so that you can draw them on your own page. Call it
@@ -73,7 +82,7 @@ export function createTabletInk() {
     for (let [i, s] of samples.entries()) {
       if (s.touching) {
         let box = inkBox(s.x, s.y)
-        current ??= { chunks: [], area: null }
+        current ??= { x: s.x, y: s.y, chunks: [], area: null }
         current.area = union(union(current.area, last), box)
         touched = union(union(touched, last), box)
         last = box
@@ -95,22 +104,34 @@ export function createTabletInk() {
   }
 
   /**
-   * Removes all strokes. Returns the area that the server's ink can have
-   * changed since the last clear, for `requestPush`. Returns `null` when there
-   * is no such area. A stroke in progress continues from its next sample. You
-   * cannot undo a clear: `undo()` and `redo()` start again.
+   * Removes all strokes. If you give `area`, removes only the strokes that
+   * start in it, also their parts outside it. The other strokes keep their undo
+   * and redo.
+   *
+   * Returns the area that the server's ink of the removed strokes can have
+   * changed, for `requestPush`. It can be larger than `area`. Returns `null`
+   * when there is no such area. A removed stroke that is in progress continues
+   * from its next sample. You cannot undo a clear: the removed strokes are not
+   * in `undo()` and `redo()`.
    */
-  function clear(): Rect | null {
-    let area = touched
-    touched = null
-    builder.reset()
-    strokes = []
-    undone = []
-    // The pen is still down: what is left of the stroke starts where it is.
-    if (current) current = { chunks: [], area: last }
+  function clear(area?: Rect | Rect[]): Rect | null {
+    let rects = area && [area].flat()
+    let removes = (s: Stroke) => !rects || rects.some(r => inRect(r, s.x, s.y))
+    let keeps = (s: Stroke) => !removes(s)
+    let all = [...strokes, ...undone, ...(current ? [current] : [])]
+    let cleared = rects ? areaOf(all.filter(removes)) : touched
+    touched = areaOf(all.filter(keeps))
+    strokes = strokes.filter(keeps)
+    undone = undone.filter(keeps)
+    if (current && removes(current)) {
+      // The pen is still down: what is left of the stroke starts at `last`,
+      // which the next sample adds to its area.
+      current = { ...current, chunks: [], area: null }
+      builder.reset()
+      setLive(null)
+    }
     show()
-    setLive(null)
-    return area
+    return cleared
   }
 
   /**

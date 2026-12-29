@@ -143,7 +143,8 @@ export function createTabletInput<Id extends string>(options: TabletInputOptions
      */
     hover: ink.hover,
     /**
-     * Removes all strokes. Returns the area to push to the tablet with
+     * Removes all strokes, or only the strokes that start in the area that you
+     * give, in the viewer's pixels. Returns the area to push to the tablet with
      * `requestPush`, or `null` when there was no ink. A stroke in progress
      * stays ink, as on the server, also when it then crosses a target.
      */

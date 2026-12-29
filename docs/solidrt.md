@@ -286,6 +286,19 @@ and leaves it, the server cuts the ink at the edge of the box, but `Strokes`
 does not. Thus, draw the page around the box after `Strokes`, so that it covers
 the ink there.
 
+If a page has more than one box, you can clear one of them. Give the box to
+`clear()`:
+
+```ts
+mirror.requestPush(input.clear({ x: 40, y: 1200, w: 1324, h: 460 }))
+```
+
+- This removes the strokes that start in the box, also their parts outside it.
+  Thus, the area that `clear()` returns can be larger than the box.
+- The other strokes stay, and you can still undo and redo them.
+- The same rule applies to the eraser. If a stroke of the eraser starts in the
+  box and goes into a different box, the ink that it erased there comes back.
+
 For a page without buttons, or with its own routing, use
 [`createTabletInk`](api/solidrt.md#createtabletink) instead. Give it the ink samples
 yourself. For a landscape page, first convert them with `penToViewer`.
