@@ -5,6 +5,39 @@ component body. They stop when the component unmounts.
 
 ## Functions
 
+### createPageCapture()
+
+```ts
+function createPageCapture(size: CaptureSize | (() => CaptureSize)): {
+  capture: () => Promise<Pixels>;
+  Capture: (props: {
+     children: Element;
+  }) => Element;
+};
+```
+
+Makes an image of a part of the component tree, for example only the ink.
+Put that part in `<page.Capture>`, and call `page.capture()`. Call this
+function in a component body.
+
+`size` is the size of the image. If you give a function, the capture follows
+its signals.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `size` | [`CaptureSize`](#capturesize) \| (() => [`CaptureSize`](#capturesize)) |
+
+#### Returns
+
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `capture()` | () => `Promise`\<[`Pixels`](pixels.md#pixels)\> | Resolves to the image, in color. It contains all changes that you made before the call. Areas without content are transparent. Rejects when `Capture` is not mounted. The app waits for the GPU, so do not call it for each frame. |
+| `Capture()` | (`props`: \{ `children`: `Element`; \}) => `Element` | The component that contains the content of the image. Mount it one time, below a parent with layout such as `<view>`. It is not visible in the window. Its children exist only during a capture. |
+
+***
+
 ### grayShader()
 
 ```ts
@@ -162,25 +195,35 @@ or when the texture cannot be read.
 function createTabletInk(): {
   push: (samples: PenSample[]) => void;
   clear: () => Rect | null;
+  undo: () => Rect | null;
+  redo: () => Rect | null;
+  canUndo: SourceAccessor<boolean>;
+  canRedo: SourceAccessor<boolean>;
   finished: SourceAccessor<Chunk[]>;
   live: SourceAccessor<Chunk | null>;
   hover: SourceAccessor<Hover | null>;
+  strokeArea: SourceAccessor<Rect | null>;
 };
 ```
 
 Keeps the pen strokes, so that you can draw them on your own page. Call it
-in a component body. Call `push()` and `clear()` from link callbacks and
-event handlers.
+in a component body. Call `push()`, `clear()`, `undo()` and `redo()`
+from link callbacks and event handlers.
 
 #### Returns
 
 | Name | Type | Description |
 | ------ | ------ | ------ |
 | `push()` | (`samples`: [`PenSample`](protocol.md#pensample)[]) => `void` | Adds the samples that are ink. Use the `ink` of `PenRouter`, or all samples if the page has no targets. |
-| `clear()` | () => [`Rect`](protocol.md#rect) \| `null` | Removes all strokes. Returns the area that the server's ink can have changed since the last clear, for `requestPush`. Returns `null` when there is no such area. A stroke in progress continues from its next sample. |
+| `clear()` | () => [`Rect`](protocol.md#rect) \| `null` | Removes all strokes. Returns the area that the server's ink can have changed since the last clear, for `requestPush`. Returns `null` when there is no such area. A stroke in progress continues from its next sample. You cannot undo a clear: `undo()` and `redo()` start again. |
+| `undo()` | () => [`Rect`](protocol.md#rect) \| `null` | Removes the last completed stroke, also if it is a stroke of the eraser. Returns its area, for `requestPush`. Returns `null` when there is no stroke to undo. |
+| `redo()` | () => [`Rect`](protocol.md#rect) \| `null` | Puts back the last stroke that `undo()` removed. Returns its area, for `requestPush`. Returns `null` when there is no stroke to put back. When a new stroke is complete, you cannot redo the older ones. |
+| `canUndo` | `SourceAccessor`\<`boolean`\> | A signal that is `true` when `undo()` can remove a stroke. |
+| `canRedo` | `SourceAccessor`\<`boolean`\> | A signal that is `true` when `redo()` can put back a stroke. |
 | `finished` | `SourceAccessor`\<[`Chunk`](strokes.md#chunk)[]\> | A signal with the completed chunks, in drawing order. |
 | `live` | `SourceAccessor`\<[`Chunk`](strokes.md#chunk) \| `null`\> | A signal with the chunk in progress, or `null`. |
 | `hover` | `SourceAccessor`\<[`Hover`](strokes.md#hover) \| `null`\> | A signal with the hover position of the pen, or `null`. |
+| `strokeArea` | `SourceAccessor`\<[`Rect`](protocol.md#rect) \| `null`\> | A signal with the area of the stroke in progress, or `null` when the pen is up. The mirror uses it, if you give the ink to its option `ink`. |
 
 ***
 
@@ -227,6 +270,11 @@ function createTabletInput<Id extends string>(options: TabletInputOptions<Id>): 
   live: SourceAccessor<Chunk | null>;
   hover: SourceAccessor<Hover | null>;
   clear: () => Rect | null;
+  undo: () => Rect | null;
+  redo: () => Rect | null;
+  canUndo: SourceAccessor<boolean>;
+  canRedo: SourceAccessor<boolean>;
+  strokeArea: SourceAccessor<Rect | null>;
 };
 ```
 
@@ -253,7 +301,12 @@ component unmounts, the link keeps the last ink area.
 | `finished` | `SourceAccessor`\<[`Chunk`](strokes.md#chunk)[]\> | `ink.finished` | A signal with the completed chunks. Give it to `Strokes`, for the tablet and for a window. |
 | `live` | `SourceAccessor`\<[`Chunk`](strokes.md#chunk) \| `null`\> | `ink.live` | A signal with the chunk in progress, or `null`. Give it to `Strokes` in a window only. |
 | `hover` | `SourceAccessor`\<[`Hover`](strokes.md#hover) \| `null`\> | `ink.hover` | A signal with the hover position of the pen, or `null`. Give it to `Strokes` in a window only. |
-| `clear()` | () => [`Rect`](protocol.md#rect) \| `null` | `ink.clear` | Removes all strokes. Returns the area to push to the tablet with `requestPush`, or `null` when there was no ink. A stroke in progress stays ink, as on the server, also when it then crosses a target. Removes all strokes. Returns the area that the server's ink can have changed since the last clear, for `requestPush`. Returns `null` when there is no such area. A stroke in progress continues from its next sample. |
+| `clear()` | () => [`Rect`](protocol.md#rect) \| `null` | `ink.clear` | Removes all strokes. Returns the area to push to the tablet with `requestPush`, or `null` when there was no ink. A stroke in progress stays ink, as on the server, also when it then crosses a target. Removes all strokes. Returns the area that the server's ink can have changed since the last clear, for `requestPush`. Returns `null` when there is no such area. A stroke in progress continues from its next sample. You cannot undo a clear: `undo()` and `redo()` start again. |
+| `undo()` | () => [`Rect`](protocol.md#rect) \| `null` | `ink.undo` | Removes the last completed stroke, also if it is a stroke of the eraser. Returns the area to push to the tablet with `requestPush`, or `null` when there is no stroke to undo. You cannot undo `clear()`. Removes the last completed stroke, also if it is a stroke of the eraser. Returns its area, for `requestPush`. Returns `null` when there is no stroke to undo. |
+| `redo()` | () => [`Rect`](protocol.md#rect) \| `null` | `ink.redo` | Puts back the last stroke that `undo()` removed. Returns the area to push to the tablet with `requestPush`, or `null` when there is no stroke to put back. When a new stroke is complete, you cannot redo the older ones. Puts back the last stroke that `undo()` removed. Returns its area, for `requestPush`. Returns `null` when there is no stroke to put back. When a new stroke is complete, you cannot redo the older ones. |
+| `canUndo` | `SourceAccessor`\<`boolean`\> | `ink.canUndo` | A signal that is `true` when `undo()` can remove a stroke. |
+| `canRedo` | `SourceAccessor`\<`boolean`\> | `ink.canRedo` | A signal that is `true` when `redo()` can put back a stroke. |
+| `strokeArea` | `SourceAccessor`\<[`Rect`](protocol.md#rect) \| `null`\> | `ink.strokeArea` | A signal with the area of the stroke in progress, or `null` when there is none. The mirror uses it, if you give the input to its option `ink`. |
 
 ***
 
@@ -377,7 +430,7 @@ list`.
 ```ts
 function createTabletMirror(options: TabletMirrorOptions): {
   requestPush: (area: Rect | "all" | null) => void;
-  idle: () => Promise<void>;
+  idle: () => Promise<boolean>;
   Capture: (props: {
      children: Element;
   }) => Element;
@@ -397,8 +450,8 @@ When it changes, call `requestPush` with the area that changed.
 
 | Name | Type | Description |
 | ------ | ------ | ------ |
-| `requestPush()` | (`area`: [`Rect`](protocol.md#rect) \| `"all"` \| `null`) => `void` | Sends an area to the tablet: a rectangle in the viewer's pixels, or "all". If the link drops, the mirror keeps the area for the next push. When the orientation or the region changes, push "all" again. |
-| `idle()` | () => `Promise`\<`void`\> | Waits until no push is in progress. Use it to draw after the mirror. |
+| `requestPush()` | (`area`: [`Rect`](protocol.md#rect) \| `"all"` \| `null`) => `void` | Sends an area to the tablet: a rectangle in the viewer's pixels, or "all". If the link drops, the mirror keeps the area for the next push. Areas that wait go to the tablet one by one. The mirror joins areas that are near each other. With the option `ink`, an area where a stroke is in progress waits until the pen lifts. When the orientation or the region changes, push "all" again. |
+| `idle()` | () => `Promise`\<`boolean`\> | Waits until no push is in progress. Use it to draw after the mirror. Resolves to `true` when the tablet has drawn all that you asked for. Resolves to `false` when an area still waits, for example for the link or for the pen to lift. Also resolves to `false` when the orientation or the region changed before the tablet drew an area. In that case, push "all". |
 | `Capture()` | (`props`: \{ `children`: `Element`; \}) => `Element` | The component that contains the page. Mount it one time, below a parent with layout such as `<view>`. Areas without content are white. |
 
 ***
@@ -566,6 +619,36 @@ Re-exports [SpawnTarget](link.md#spawntarget)
 
 ## Type Aliases
 
+### CaptureSize
+
+```ts
+type CaptureSize = {
+  width: number;
+  height: number;
+};
+```
+
+The size of the image that [createPageCapture](#createpagecapture) makes, in pixels.
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-width"></a> `width` | `number` |
+| <a id="property-height"></a> `height` | `number` |
+
+***
+
+### PageCapture
+
+```ts
+type PageCapture = ReturnType<typeof createPageCapture>;
+```
+
+The capture that [createPageCapture](#createpagecapture) makes.
+
+***
+
 ### GrayLayout
 
 ```ts
@@ -595,7 +678,7 @@ How the viewer sees the tablet, for [grayParams](#grayparams).
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="property-orientation"></a> `orientation` | [`Orientation`](orientation.md#orientation) | How the viewer holds the tablet. |
-| <a id="property-height"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
+| <a id="property-height-1"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
 
 ***
 
@@ -620,6 +703,7 @@ type TabletInputOptions<Id extends string> = {
      | (() => Orientation);
   targets:   | Target<Id>[]
      | (() => Target<Id>[]);
+  inkArea?: Rect[] | (() => Rect[]);
   slop?: number;
   onTap: (id: Id) => void;
 };
@@ -638,10 +722,11 @@ The options of [createTabletInput](#createtabletinput).
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="property-link"></a> `link` | `Pick`\<[`Link`](link.md#link), `"setInk"` \| `"onHello"` \| `"onPen"` \| `"onTouch"`\> | The link that gives the input: a `TabletLink` or a plain `Link`. |
-| <a id="property-width"></a> `width` | `number` | The width of the tablet's screen in its own pixels. |
-| <a id="property-height-1"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
+| <a id="property-width-1"></a> `width` | `number` | The width of the tablet's screen in its own pixels. |
+| <a id="property-height-2"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
 | <a id="property-orientation-1"></a> `orientation?` | \| [`Orientation`](orientation.md#orientation) \| (() => [`Orientation`](orientation.md#orientation)) | How the viewer holds the tablet. Use the same value as for the mirror. The default is `"portrait"`. If you give a function, the input follows its signals. |
 | <a id="property-targets"></a> `targets` | \| [`Target`](targets.md#target)\<`Id`\>[] \| (() => [`Target`](targets.md#target)\<`Id`\>[]) | The buttons of the page, in the viewer's pixels. If you give a function, the input follows its signals. When the targets change, the ink area changes also. |
+| <a id="property-inkarea"></a> `inkArea?` | [`Rect`](protocol.md#rect)[] \| (() => [`Rect`](protocol.md#rect)[]) | The parts of the page where the pen makes ink, in the viewer's pixels. The default is the full page. A stroke that starts outside them is not ink, but it can tap a target. The server does not draw ink outside them or on the targets. If you give a function, the input follows its signals. |
 | <a id="property-slop"></a> `slop?` | `number` | The distance around a target at which a finger still taps it, in pixels. The default is 24. A finger is less accurate than the pen, so the pen has no slop. If a finger is on one target and in the slop of a different target, it taps the target that it is on. |
 | <a id="property-ontap"></a> `onTap` | (`id`: `Id`) => `void` | Gets the `id` of each target that the pen or a finger taps. |
 
@@ -721,6 +806,8 @@ type TabletMirrorOptions = {
   region?: Rect | (() => Rect);
   waveform?: Waveform;
   pushOnHello?: boolean;
+  ink?: Pick<TabletInk, "finished" | "strokeArea">;
+  onError?: (error: Error) => void;
 };
 ```
 
@@ -731,12 +818,14 @@ The options of [createTabletMirror](#createtabletmirror).
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="property-link-1"></a> `link` | `Pick`\<[`Link`](link.md#link), `"isConnected"` \| `"sendImage"`\> & \{ `hellos?`: () => `number`; \} | The link to the tablet: a `TabletLink` or a plain `Link`. A plain `Link` has no `hellos`, so the mirror does not see new connections. Your app must then push `"all"` after each connection. |
-| <a id="property-width-1"></a> `width` | `number` | The width of the tablet's screen in its own pixels. |
-| <a id="property-height-2"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
+| <a id="property-width-2"></a> `width` | `number` | The width of the tablet's screen in its own pixels. |
+| <a id="property-height-3"></a> `height` | `number` | The height of the tablet's screen in its own pixels. |
 | <a id="property-orientation-2"></a> `orientation?` | \| [`Orientation`](orientation.md#orientation) \| (() => [`Orientation`](orientation.md#orientation)) | How the viewer holds the tablet. The default is `"portrait"`. The page has the size `viewerSize(orientation, width, height)`, and `requestPush` takes rectangles in those pixels. If you give a function, the mirror follows its signals. When the orientation changes, push `"all"`. |
 | <a id="property-region"></a> `region?` | [`Rect`](protocol.md#rect) \| (() => [`Rect`](protocol.md#rect)) | The part of the screen that the mirror uses, in the viewer's pixels. The default is the full screen. The mirror does not send pixels outside the region. The page still has the size of the full screen, but only the part in the region is visible. If you give a function, the mirror follows its signals. When the region changes, push `"all"`. |
 | <a id="property-waveform"></a> `waveform?` | [`Waveform`](protocol.md#waveform-1) | How the tablet refreshes a push. The default is `WAVEFORM.AUTO`, in grays. `WAVEFORM.MONO` is fast, but shows only black and white. Use it for a page that has no grays. |
 | <a id="property-pushonhello"></a> `pushOnHello?` | `boolean` | Pushes `"all"` after each connection, and at the mount if the link is already up. The default is `true`. It needs a link with `hellos`. Set it to `false` if your app must draw something else first. |
+| <a id="property-ink"></a> `ink?` | `Pick`\<[`TabletInk`](#tabletink), `"finished"` \| `"strokeArea"`\> | The ink on the page, from `createTabletInput` or `createTabletInk`. An area where a stroke is in progress then waits until the pen lifts, so a push does not remove a part of the stroke. The mirror also pushes the area of a stroke again, if the stroke came during a push. The ink must be in the viewer's pixels. Without this option, your app must do this itself. |
+| <a id="property-onerror"></a> `onError?` | (`error`: `Error`) => `void` | Gets the error when a push fails, for example because the GPU cannot read the page. The mirror keeps the area for the next push. The default writes the error to the console. A link that drops is not an error. |
 
 ***
 

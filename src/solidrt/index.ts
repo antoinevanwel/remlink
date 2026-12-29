@@ -9,7 +9,8 @@
 // `ssh` or the runtime's own SSH client (ssh.ts), the server installed over that
 // client (install.ts), an image or a video frame sent
 // to it (send.ts), the tablet's gray made on the GPU (gray.ts), a SolidRT
-// subtree mirrored to the tablet (mirror.tsx), the pen's strokes on the app's
+// subtree mirrored to the tablet (mirror.tsx) or captured as an image
+// (capture.tsx), the pen's strokes on the app's
 // own page (ink.tsx), and the pen and the fingers wired to a page with ink
 // and buttons (input.ts).
 //
@@ -25,5 +26,6 @@ export { USB_HOST, type InkArea, type Link, type LinkOptions, type LinkStatus, t
 export { grayParams, grayShader, graySize, sendGrayTexture, type GrayLayout, type GrayView } from "./gray.ts"
 export { sendPixels, sendTexture, type SendOptions } from "./send.ts"
 export { createTabletMirror, type TabletMirror, type TabletMirrorOptions } from "./mirror.tsx"
+export { createPageCapture, type CaptureSize, type PageCapture } from "./capture.tsx"
 export { createTabletInk, Strokes, type TabletInk } from "./ink.tsx"
 export { createTabletInput, type TabletInput, type TabletInputOptions } from "./input.ts"

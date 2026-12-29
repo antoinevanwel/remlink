@@ -11,7 +11,8 @@
 // What a stroke is is settled at pen-down, as the server settles whether it
 // is ink (Link.setInk): a pen tip on a target is a tap, fired at lift if
 // the pen is still on that target; anything else is ink. The eraser on a
-// target is ignored. Ink samples, including the lift that ends a stroke and
+// target is ignored, and so is a stroke that starts outside the ink area, if
+// the router has one. Ink samples, including the lift that ends a stroke and
 // hover, pass through unchanged for the StrokeBuilder. A finger taps the
 // same way, at lift, and never inks. A stroke or a contact that ends
 // `cancelled` (the link dropped, or the contact proved to be the palm) did
@@ -40,10 +41,16 @@ export function hitTarget<Id extends string>(targets: Target<Id>[], x: number, y
  * the pen position to a whole pixel, and `PenRouter` does not. With a margin
  * of 1, a tap on a target never leaves ink. A stroke that starts in the margin
  * is ink for the router, but the server does not draw it.
+ *
+ * If you give `inkArea`, the result contains only that part of the screen. Give
+ * the same area to `PenRouter`. The margin then also applies to the edges of
+ * the ink area, but not to the edges of the screen.
  */
-export function inkAreaWithout(targets: Target<string>[], width: number, height: number, margin = 1): Rect[] {
-  let holes = targets.flatMap(t => clip(grow(t.rect, margin), width, height) ?? [])
-  return subtract({ x: 0, y: 0, w: width, h: height }, holes)
+export function inkAreaWithout(targets: Target<string>[], width: number, height: number, margin = 1, inkArea?: Rect[]): Rect[] {
+  let screen = { x: 0, y: 0, w: width, h: height }
+  let noInk = targets.map(t => t.rect)
+  if (inkArea) noInk.push(...subtract(screen, inkArea))
+  return subtract(screen, noInk.flatMap(r => clip(grow(r, margin), width, height) ?? []))
 }
 
 type State<Id> = { kind: "ink" } | { kind: "ignore" } | { kind: "tap"; id: Id; x: number; y: number }
@@ -65,14 +72,25 @@ export type Routed<Id> = {
 /**
  * Divides the pen samples into ink and taps. It calls `targets` at each
  * pen-down and each lift, so the targets can change.
+ *
+ * If you give `inkArea`, a stroke that starts outside its rectangles and not
+ * on a target is not ink. The router calls it at each pen-down. The default is
+ * the full screen.
  */
 export class PenRouter<Id extends string> {
   private state: State<Id> | null = null
 
   private targets: () => Target<Id>[]
+  private inkArea: (() => Rect[]) | undefined
 
-  constructor(targets: () => Target<Id>[]) {
+  constructor(targets: () => Target<Id>[], inkArea?: () => Rect[]) {
     this.targets = targets
+    this.inkArea = inkArea
+  }
+
+  /** Whether a stroke that starts at the point, on no target, is ink. */
+  private inks(x: number, y: number): boolean {
+    return !this.inkArea || this.inkArea().some(r => inRect(r, x, y))
   }
 
   /** Takes the next pen samples. Returns the ink and the taps. */
@@ -81,7 +99,8 @@ export class PenRouter<Id extends string> {
     for (let s of samples) {
       if (s.touching && !this.state) {
         let id = hitTarget(this.targets(), s.x, s.y)
-        this.state = id === null ? { kind: "ink" } : s.eraser ? { kind: "ignore" } : { kind: "tap", id, x: s.x, y: s.y }
+        if (id === null) this.state = { kind: this.inks(s.x, s.y) ? "ink" : "ignore" }
+        else this.state = s.eraser ? { kind: "ignore" } : { kind: "tap", id, x: s.x, y: s.y }
       }
       let st = this.state
       if (s.touching) {

@@ -116,6 +116,40 @@ test("the ink area without a button against the top edge is the three rectangles
   expect(inkAreaWithout([{ id: "all", rect: { x: -5, y: -5, w: 2000, h: 2000 } }], 1404, 1872)).toEqual([])
 })
 
+test("with an ink area, a stroke that starts outside it is not ink, one that leaves it is", () => {
+  let r = new PenRouter(() => [{ id: "clear" as const, rect: { x: 100, y: 100, w: 50, h: 50 } }], () => [{ x: 0, y: 200, w: 300, h: 100 }])
+  let out = r.push([s(10, 10, true), s(10, 250, true), s(10, 250, false)])
+  expect(out.ink.filter(p => p.touching)).toEqual([])
+  expect(out.cancelled).toBe(0)
+  expect(r.push([s(10, 250, true), s(10, 10, true), s(10, 10, false)]).ink.filter(p => p.touching).length).toBe(2)
+  expect(r.push([s(110, 110, true), s(110, 110, false)]).taps).toEqual(["clear"])
+  expect(r.push([s(10, 10, true, true), s(10, 10, false, true)]).ink.filter(p => p.touching)).toEqual([]) // the eraser
+})
+
+test("the server's ink area is a pixel inside the ink area, but reaches the screen's edges", () => {
+  expect(inkAreaWithout([], 1404, 1872, 1, [{ x: 100, y: 200, w: 500, h: 300 }])).toEqual([{ x: 101, y: 201, w: 498, h: 298 }])
+  expect(inkAreaWithout([], 1404, 1872, 1, [{ x: 0, y: 1000, w: 1404, h: 872 }])).toEqual([{ x: 0, y: 1001, w: 1404, h: 871 }])
+  // Two that touch are one: no gap between them.
+  expect(inkAreaWithout([], 1404, 1872, 1, [{ x: 0, y: 0, w: 700, h: 1872 }, { x: 700, y: 0, w: 704, h: 1872 }])).toEqual([{ x: 0, y: 0, w: 1404, h: 1872 }])
+  expect(inkAreaWithout([], 1404, 1872, 1, [])).toEqual([])
+})
+
+test("no pen-down outside the ink area is ink for the server, which rounds the point", () => {
+  let seed = 5
+  let rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648)
+  for (let trial = 0; trial < 200; trial++) {
+    let areas = Array.from({ length: 1 + Math.floor(rand() * 3) }, () => ({ x: rand() * 150, y: rand() * 150, w: 5 + rand() * 60, h: 5 + rand() * 60 }))
+    let server = inkAreaWithout([], 220, 220, 1, areas)
+    let r = new PenRouter(() => [], () => areas)
+    for (let i = 0; i < 400; i++) {
+      let x = rand() * 220, y = rand() * 220
+      if (r.push([s(x, y, true), s(x, y, false)]).ink.some(p => p.touching)) continue
+      let px = Math.round(x), py = Math.round(y)
+      expect(server.some(a => px >= a.x && px < a.x + a.w && py >= a.y && py < a.y + a.h)).toBe(false)
+    }
+  }
+})
+
 test("no pen-down that taps a target is in the ink area as the server tests it", () => {
   let seed = 3
   let rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed / 2147483648)

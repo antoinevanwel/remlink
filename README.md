@@ -253,6 +253,9 @@ These rules apply:
   target.
 - A cancelled contact or stroke is not a tap.
 - When the targets change, call `setInk(inkAreaWithout(...))` again.
+- To have ink only in a part of the page, give its rectangles to `PenRouter` and
+  to `inkAreaWithout`: `new PenRouter(targets, () => [box])` and
+  `inkAreaWithout(targets(), 1404, 1872, 1, [box])`.
 
 > [!IMPORTANT]
 > Give the larger targets only to `TouchRouter`. `PenRouter` and

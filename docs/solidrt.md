@@ -9,6 +9,7 @@ tablet. It gives you these parts:
 - A mirror that shows a part of your component tree on the tablet.
 - The pen strokes, for your own page.
 - The pen and touch input, for a page with ink and buttons.
+- A function that makes an image of a part of your component tree.
 - Functions that send an image or a video frame.
 - For special effects, functions for your own shader.
 
@@ -24,6 +25,7 @@ describes all functions and options.
 - [Connect without the ssh program](#connect-without-the-ssh-program)
 - [Install the server from the app](#install-the-server-from-the-app)
 - [Use the pen and touch input](#use-the-pen-and-touch-input)
+- [Get the page as an image](#get-the-page-as-an-image)
 - [Send an image or a video frame](#send-an-image-or-a-video-frame)
 - [Test a SolidRT app](#test-a-solidrt-app)
 - [Advanced: your own shader](#advanced-your-own-shader)
@@ -61,7 +63,12 @@ function Home() {
 
 The screen is blank after each connection. The mirror then sends the full page
 itself. When the page changes, call `mirror.requestPush(rect)` with the area
-that changed.
+that changed. If two parts of the page change, call it for each part. The mirror
+then does not send the part of the page between them.
+
+To know if the tablet has drawn the page, wait for `mirror.idle()`. It resolves
+to `true` when the tablet has drawn all that you asked for, and to `false` when
+an area still waits. To show errors to the user, use the option `onError`.
 
 `Capture` has these rules:
 
@@ -179,11 +186,16 @@ let input = createTabletInput({
   link: tablet,
   width: 1404,
   height: 1872,
-  targets: [{ id: "clear", rect: { x: 1200, y: 40, w: 160, h: 80 } }],
+  targets: [
+    { id: "undo", rect: { x: 1000, y: 40, w: 160, h: 80 } },
+    { id: "clear", rect: { x: 1200, y: 40, w: 160, h: 80 } },
+  ],
   onTap: id => {
+    if (id === "undo") mirror.requestPush(input.undo())
     if (id === "clear") mirror.requestPush(input.clear())
   },
 })
+let mirror = createTabletMirror({ link: tablet, width: 1404, height: 1872, ink: input })
 
 // For the tablet:
 <mirror.Capture>
@@ -199,8 +211,12 @@ let input = createTabletInput({
 - Do not push after each stroke. The tablet shows the strokes already.
 - Do not give `live` to the `Strokes` in the capture. The server draws the
   current stroke.
-- Do not push an area while a stroke is in progress there. Wait until
-  `input.live()` is `null`. If not, the push removes a part of the stroke.
+- Give the input to the mirror with the option `ink`. If you do not, a push can
+  remove a part of a stroke in progress. With the option, an area where a stroke
+  is in progress waits until the pen lifts.
+- `undo()` removes the last stroke, and `redo()` puts it back. The signals
+  `canUndo` and `canRedo` tell if there is a stroke to undo or redo. You cannot
+  undo `clear()`.
 - Put the buttons after `Strokes`. Then a stroke that crosses a button stays
   below it.
 - The eraser is white ink. It covers all that you draw before `Strokes`, for
@@ -209,9 +225,54 @@ let input = createTabletInput({
   `createTabletInput`. When the page turns, the strokes that you have do not
   turn.
 
+By default, the pen makes ink on the full page. For a page with a box to write
+in, give the box to `inkArea`:
+
+```ts
+let input = createTabletInput({
+  link: tablet,
+  width: 1404,
+  height: 1872,
+  targets: [{ id: "send", rect: { x: 1200, y: 1700, w: 160, h: 80 } }],
+  inkArea: [{ x: 40, y: 1200, w: 1324, h: 460 }],
+  onTap: id => console.log(id),
+})
+```
+
+A stroke that starts outside the box is not ink. If a stroke starts in the box
+and leaves it, the server cuts the ink at the edge of the box, but `Strokes`
+does not. Thus, draw the page around the box after `Strokes`, so that it covers
+the ink there.
+
 For a page without buttons, or with its own routing, use
 [`createTabletInk`](api/solidrt.md#createtabletink) instead. Give it the ink samples
 yourself. For a landscape page, first convert them with `penToViewer`.
+
+## Get the page as an image
+
+`createPageCapture` makes an image of a part of your component tree, for example
+to save the ink in a file or to recognize handwriting. The image is in color. It
+can have different content from the page on the tablet:
+
+```tsx
+import { createPageCapture } from "remlink/solidrt"
+
+let page = createPageCapture({ width: 1404, height: 1872 })
+
+// Below a parent with layout:
+<page.Capture>
+  <d-rect color="#fff" />
+  <Strokes chunks={input.finished()} />
+</page.Capture>
+
+// In an event handler:
+let image = await page.capture() // { width, height, data }
+```
+
+- The components in `page.Capture` exist only during a capture. They are not
+  visible in the window.
+- The colors are premultiplied. Areas without content are transparent.
+- The app waits for the GPU during a capture. Do not capture each frame.
 
 ## Send an image or a video frame
 

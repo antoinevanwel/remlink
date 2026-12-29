@@ -159,8 +159,11 @@ int main(int argc, char *argv[]) {
         // ACKed once it is on the panel, not when it is copied in: the PC
         // then sends at the pace the panel takes images instead of queueing
         // frames it never shows.
-        frames->whenShown(1000, [&wire, seq](bool shown) {
+        // The pen's samples go first: the PC then knows at the ACK of all
+        // ink that the image can have wiped.
+        frames->whenShown(1000, [&wire, &penBatch, seq](bool shown) {
             if (!shown) qWarning() << "remlink-server: no frame for image" << seq << "in 1 s, ACKing anyway";
+            penBatch.flush();
             wire.sendAck(seq);
         });
     });

@@ -59,10 +59,11 @@ async function setup(app: TestApp, box: Rect, options: Setup = {}) {
 }
 
 /** Waits, frames running, until `promise` has settled. */
-async function settled(app: TestApp, promise: Promise<unknown>) {
+async function settled<T>(app: TestApp, promise: Promise<T>): Promise<T> {
   let done = false
   promise.then(() => (done = true))
   await app.until(() => done)
+  return promise
 }
 
 /** `r` is black in what the tablet got, and the pixels around it white (tablet pixels). */
@@ -192,7 +193,21 @@ test("a push the link drops is kept, and goes out with the next", async app => {
   let b = { x: 600, y: 900, w: 8, h: 8 }
   mirror.requestPush(b)
   await app.until(() => images(second).length === 1)
-  expect(images(second)[0].rect).toEqual(union(a, b))
+  expect(images(second)[0].rect).toEqual(a)
+  second.ack(images(second)[0].seq)
+  await app.until(() => images(second).length === 2)
+  expect(images(second)[1].rect).toEqual(b)
+})
+
+test("areas far apart go out one by one, not as the page between them", async app => {
+  let { mirror, connect } = await setup(app, { x: 0, y: 0, w: 10, h: 10 }, { pushOnHello: false })
+  let session = await connect()
+  let a = { x: 0, y: 0, w: 60, h: 40 }
+  let b = { x: 1300, y: 1800, w: 60, h: 40 }
+  mirror.requestPush(a)
+  mirror.requestPush(b)
+  expect(await settled(app, mirror.idle())).toBe(true)
+  expect(images(session).map(i => i.rect)).toEqual([a, b])
 })
 
 test("a mirror with a region sends nothing outside it, and captures only it", async app => {
@@ -222,6 +237,24 @@ test("what a dropped push kept is forgotten when the page turns, not sent turned
   fake.drop() // before the ACK: kept, as a rect of the portrait page
   await app.until(() => !link.isConnected())
   setOrientation("landscape")
+  await app.advance(3000)
+  await app.until(() => link.isConnected())
+  let second = fake.sessions.at(-1)!
+  let b = { x: 300, y: 300, w: 8, h: 8 }
+  mirror.requestPush(b)
+  await app.until(() => images(second).length === 1)
+  expect(images(second)[0].rect).toEqual(rectToTablet("landscape", b, W, H))
+})
+
+test("a push that fails after the page turned is not sent turned", async app => {
+  let { fake, link, mirror, setOrientation, connect } = await setup(app, { x: 0, y: 0, w: 10, h: 10 }, { pushOnHello: false, fake: { ackImages: false } })
+  let first = await connect()
+  mirror.requestPush({ x: 20, y: 1000, w: 64, h: 64 }) // on the page both ways
+  await app.until(() => images(first).length === 1)
+  setOrientation("landscape") // while the image is on its way
+  await app.settle()
+  fake.drop()
+  await app.until(() => !link.isConnected())
   await app.advance(3000)
   await app.until(() => link.isConnected())
   let second = fake.sessions.at(-1)!
@@ -282,6 +315,95 @@ test("idle resolves once what was asked for is drawn, at once when nothing is", 
   expect(done).toBe(false) // sent, not yet drawn
   session.ack(images(session)[0].seq)
   await app.until(() => done)
+})
+
+test("idle tells whether the tablet has drawn what was asked for", async app => {
+  let { fake, link, mirror, setOrientation, connect } = await setup(app, { x: 0, y: 0, w: 10, h: 10 }, { pushOnHello: false, fake: { ackImages: false } })
+  let area = { x: 0, y: 0, w: 8, h: 8 }
+  let turnDuringPush = async (what: Rect | "all", to: Orientation) => {
+    let n = images(session).length
+    mirror.requestPush(what)
+    await app.until(() => images(session).length === n + 1)
+    let idle = mirror.idle()
+    setOrientation(to) // the image is of the page as it was
+    await app.settle()
+    session.ack(images(session)[n].seq)
+    return settled(app, idle)
+  }
+  expect(await mirror.idle()).toBe(true) // nothing was asked for
+  mirror.requestPush(area)
+  expect(await settled(app, mirror.idle())).toBe(false) // no link
+
+  let session = await connect()
+  mirror.requestPush(area)
+  await app.until(() => images(session).length === 1)
+  session.ack(images(session)[0].seq)
+  expect(await settled(app, mirror.idle())).toBe(true)
+
+  expect(await turnDuringPush(area, "landscape")).toBe(false)
+  expect(await turnDuringPush("all", "portrait")).toBe(false)
+  mirror.requestPush("all")
+  await app.until(() => images(session).length === 4)
+  session.ack(images(session)[3].seq)
+  expect(await settled(app, mirror.idle())).toBe(true)
+
+  mirror.requestPush(area)
+  await app.until(() => images(session).length === 5)
+  let dropped = mirror.idle()
+  fake.drop()
+  await app.until(() => !link.isConnected())
+  expect(await settled(app, dropped)).toBe(false)
+})
+
+test("a push that fails goes to onError, and its area out with the next", async app => {
+  let a = { x: 0, y: 0, w: 8, h: 8 }
+  let fail = true
+  let errors: string[] = []
+  let sent: Rect[] = []
+  let link = {
+    isConnected: () => true,
+    sendImage: async (rect: Rect) => {
+      if (fail && rect.x === a.x) throw new Error("no")
+      sent.push(rect)
+      return true
+    },
+  }
+  let mirror!: TabletMirror
+  await app.mount(() => {
+    mirror = createTabletMirror({ link, width: W, height: H, onError: e => {
+      errors.push(e.message)
+      throw e // the app's own mistake: the mirror goes on
+    } })
+    return (
+      <view flex={1}>
+        <mirror.Capture>
+          <d-rect color="#fff" />
+        </mirror.Capture>
+      </view>
+    )
+  })
+  let consoleError = console.error
+  console.error = () => {}
+  try {
+    mirror.requestPush(a)
+    expect(await settled(app, mirror.idle())).toBe(false)
+    expect(errors).toEqual(["no"])
+    // An area that keeps failing does not stop the others.
+    let b = { x: 1300, y: 1800, w: 8, h: 8 }
+    let c = { x: 700, y: 1000, w: 8, h: 8 }
+    mirror.requestPush(b)
+    await settled(app, mirror.idle())
+    mirror.requestPush(c)
+    await settled(app, mirror.idle())
+    expect(sent).toEqual([b, c])
+    expect(errors.length).toBe(3)
+    fail = false
+    mirror.requestPush(c)
+    expect(await settled(app, mirror.idle())).toBe(true)
+    expect(sent).toEqual([b, c, a, c])
+  } finally {
+    console.error = consoleError
+  }
 })
 
 test("every fresh server gets the whole page, with nothing asked for", async app => {

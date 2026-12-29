@@ -19,6 +19,7 @@ const LANDSCAPE = /penToViewer/
 const GIVEN: Record<string, { from: string; is?: string; only?: RegExp }> = {
   link: { from: "remlink/link", is: "Link" },
   tablet: { from: "remlink/solidrt", is: "TabletLink" },
+  input: { from: "remlink/solidrt", is: "TabletInput" },
   mirror: { from: "remlink/solidrt", is: "TabletMirror" },
   palm: { from: "remlink/touch", is: "PalmFilter", only: LANDSCAPE },
   pen: { from: "remlink/targets", is: "PenRouter<string>", only: LANDSCAPE },
@@ -26,6 +27,7 @@ const GIVEN: Record<string, { from: string; is?: string; only?: RegExp }> = {
   video: { from: "@solidrt/core/gpu", is: "TextureId" },
   inkAreaWithout: { from: "remlink/targets", only: LANDSCAPE },
   createTabletInput: { from: "remlink/solidrt" },
+  createTabletMirror: { from: "remlink/solidrt" },
   Strokes: { from: "remlink/solidrt" },
 }
 const GIVEN_AS: Record<string, string> = {

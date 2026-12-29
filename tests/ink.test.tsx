@@ -1,26 +1,26 @@
 import { test, expect, type TestApp } from "@solidrt/test"
 import { penToViewer, rectToTablet, viewerSize, type Orientation } from "../src/orientation.ts"
-import { WAVEFORM, type PenSample } from "../src/protocol.ts"
+import { WAVEFORM, type PenSample, type Rect } from "../src/protocol.ts"
 import { clip } from "../src/rect.ts"
 import { createTabletInk, createTabletLink, createTabletMirror, Strokes, type TabletInk, type TabletLink, type TabletMirror } from "../src/solidrt/index.ts"
 import { inkBox } from "../src/strokes.ts"
-import { fakeServer } from "../src/testing.ts"
+import { fakeServer, type FakeServerOptions } from "../src/testing.ts"
 import { grayAt, images, inflate } from "./frames.ts"
 
 const W = 1404
 const H = 1872
 
 /** A white page with the pen's ink, mirrored to a fake tablet that is connected. */
-async function setup(app: TestApp, orientation: Orientation = "portrait") {
-  let fake = fakeServer()
+async function setup(app: TestApp, orientation: Orientation = "portrait", options: FakeServerOptions = {}) {
+  let fake = fakeServer(options)
   let link!: TabletLink
   let mirror!: TabletMirror
   let ink!: TabletInk
   let view = viewerSize(orientation, W, H)
   function Root() {
     link = createTabletLink({ hosts: () => ["tablet"], spawn: fake.spawn, log: () => {} })
-    mirror = createTabletMirror({ link, width: W, height: H, orientation, waveform: WAVEFORM.MONO })
     ink = createTabletInk()
+    mirror = createTabletMirror({ link, width: W, height: H, orientation, waveform: WAVEFORM.MONO, ink })
     link.onPen(samples => ink.push(samples.map(s => penToViewer(orientation, s, W, H))))
     return (
       <view flex={1}>
@@ -52,7 +52,7 @@ async function setup(app: TestApp, orientation: Orientation = "portrait") {
     let gray = await inflate(image)
     return { rect: image.rect, at: (x: number, y: number) => grayAt(image, gray, x, y) }
   }
-  return { fake, ink, draw, pushed }
+  return { fake, ink, draw, pushed, mirror, session }
 }
 
 for (let orientation of ["portrait", "landscape"] as const) {
@@ -122,6 +122,178 @@ test("batches that come in before a flush all count", async app => {
   }
   await app.settle()
   expect(ink.finished().map(c => c.points)).toEqual([100, 200, 300].map(y => [100, y, 200, y]))
+})
+
+test("undo takes whole strokes away, redo puts them back, and both give the area to push", async app => {
+  let { fake, ink, draw, pushed } = await setup(app)
+  expect([ink.canUndo(), ink.canRedo(), ink.undo(), ink.redo()]).toEqual([false, false, null, null])
+  await draw([[200, 300], [400, 300]])
+  // One stroke in three chunks: the width follows the pressure.
+  fake.pen([
+    { x: 200, y: 600, touching: true, inRange: true, pressure: 0.1 },
+    { x: 300, y: 600, touching: true, inRange: true, pressure: 0.5 },
+    { x: 400, y: 600, touching: true, inRange: true, pressure: 1 },
+    { x: 400, y: 600 },
+  ])
+  await app.settle()
+  let all = ink.finished()
+  expect(all.length).toBeGreaterThan(2)
+  expect([ink.canUndo(), ink.canRedo()]).toEqual([true, false])
+
+  let area = ink.undo()!
+  expect(area).toEqual({ x: 188, y: 588, w: 224, h: 24 })
+  let undone = await pushed(area)
+  expect(undone.rect).toEqual(area)
+  expect(undone.at(300, 600)).toBe(255)
+  expect(ink.finished()).toEqual(all.slice(0, 1))
+  expect([ink.canUndo(), ink.canRedo()]).toEqual([true, true])
+
+  expect(ink.redo()).toEqual(area)
+  expect((await pushed(area)).at(300, 600)).toBe(0)
+  expect(ink.finished()).toEqual(all)
+  expect(ink.canRedo()).toBe(false)
+})
+
+test("undo takes back the eraser, and a new stroke ends what can be redone", async app => {
+  let { ink, draw, pushed } = await setup(app)
+  await draw([[200, 300], [400, 300]])
+  await draw([[300, 250], [300, 350]], { eraser: true })
+  expect((await pushed(ink.undo())).at(300, 300)).toBe(0)
+  await draw([[200, 900], [400, 900]])
+  expect(ink.canRedo()).toBe(false)
+  expect(ink.redo()).toBe(null)
+  expect(ink.finished().length).toBe(2)
+})
+
+test("strokes in one batch are undone one by one; clear ends the history", async app => {
+  let { fake, ink } = await setup(app)
+  let stroke = (y: number) => [{ x: 100, y, touching: true, inRange: true, pressure: 1 }, { x: 200, y, touching: true, inRange: true, pressure: 1 }, { x: 200, y }]
+  fake.pen([100, 200, 300].flatMap(stroke))
+  await app.settle()
+  ink.undo()
+  await app.settle()
+  expect(ink.finished().map(c => c.points[1])).toEqual([100, 200])
+  ink.clear()
+  await app.settle()
+  expect([ink.canUndo(), ink.canRedo(), ink.undo(), ink.redo()]).toEqual([false, false, null, null])
+})
+
+test("undo with the pen down takes the stroke before, and leaves the one in progress", async app => {
+  let { ink, draw } = await setup(app)
+  await draw([[200, 300], [400, 300]])
+  await draw([[200, 600], [400, 600]], {}, false)
+  expect(ink.strokeArea()).toEqual({ x: 188, y: 588, w: 224, h: 24 })
+  expect(ink.undo()).toEqual({ x: 188, y: 288, w: 224, h: 24 })
+  await draw([[500, 600]])
+  expect(ink.strokeArea()).toBe(null)
+  expect(ink.finished().map(c => c.points)).toEqual([[200, 600, 400, 600, 500, 600]])
+})
+
+/** Frames enough for a push to go out, were it not held back. */
+async function wait(app: TestApp) {
+  for (let i = 0; i < 6; i++) await app.frame()
+  await app.settle()
+}
+
+test("an area under the pen waits for the lift, the others do not", async app => {
+  let { draw, mirror, session } = await setup(app)
+  await app.until(() => images(session).length === 1) // the page, at the HELLO
+  await app.settle()
+  await draw([[200, 300], [400, 300]], {}, false)
+  let under = { x: 300, y: 200, w: 200, h: 200 }
+  let beside = { x: 1000, y: 1500, w: 100, h: 100 }
+  mirror.requestPush(under)
+  mirror.requestPush(beside)
+  await wait(app)
+  expect(images(session).slice(1).map(i => i.rect)).toEqual([beside])
+  expect(await mirror.idle()).toBe(false)
+
+  await draw([[450, 300]])
+  await app.until(() => images(session).length === 3)
+  let image = images(session)[2]
+  expect(image.rect).toEqual(under)
+  expect(grayAt(image, await inflate(image), 440, 300)).toBe(0) // the whole stroke is in it
+  await wait(app)
+  expect(await mirror.idle()).toBe(true)
+})
+
+test("the whole page waits for the lift too", async app => {
+  let { draw, mirror, session } = await setup(app)
+  await app.until(() => images(session).length === 1)
+  await app.settle()
+  await draw([[200, 300], [400, 300]], {}, false)
+  mirror.requestPush("all")
+  await wait(app)
+  expect(images(session).length).toBe(1)
+  let beside = { x: 1000, y: 1500, w: 100, h: 100 }
+  mirror.requestPush(beside)
+  await app.until(() => images(session).length === 2)
+  expect(images(session)[1].rect).toEqual(beside)
+  await draw([[450, 300]])
+  await app.until(() => images(session).length === 3)
+  let image = images(session)[2]
+  expect(image.rect).toEqual({ x: 0, y: 0, w: W, h: H })
+  expect(grayAt(image, await inflate(image), 440, 300)).toBe(0)
+})
+
+test("a lift and a pen-down elsewhere in one batch let the area go", async app => {
+  let { fake, draw, mirror, session } = await setup(app)
+  await app.until(() => images(session).length === 1)
+  await app.settle()
+  await draw([[200, 300], [400, 300]], {}, false)
+  let area = { x: 300, y: 200, w: 200, h: 200 }
+  mirror.requestPush(area)
+  await wait(app)
+  expect(images(session).length).toBe(1)
+  fake.pen([{ x: 400, y: 300 }, { x: 1000, y: 1500, touching: true, pressure: 1 }])
+  await app.until(() => images(session).length === 2)
+  expect(images(session)[1].rect).toEqual(area)
+})
+
+test("cleared under the pen, the area goes out at the lift with what came after", async app => {
+  let { ink, draw, mirror, session } = await setup(app)
+  await app.until(() => images(session).length === 1)
+  await app.settle()
+  await draw([[200, 300], [400, 300]], {}, false)
+  let area = ink.clear()
+  mirror.requestPush(area)
+  await wait(app)
+  expect(images(session).length).toBe(1)
+  await draw([[400, 300]]) // lifts where it was
+  await app.until(() => images(session).length === 2)
+  expect(images(session)[1].rect).toEqual(area as Rect)
+})
+
+test("a stroke that comes after the capture but before the send is in the image", async app => {
+  let { ink, mirror, session } = await setup(app)
+  await app.until(() => images(session).length === 1)
+  await app.settle()
+  mirror.requestPush("all")
+  await app.frame()
+  await app.frame() // the capture is made
+  expect(images(session).length).toBe(1) // and not sent
+  let sample = { t: 0, x: 200, y: 300, pressure: 1, tiltX: 0, tiltY: 0, distance: 0, touching: true, eraser: false, inRange: true, sideButton: false }
+  ink.push([sample, { ...sample, x: 400 }, { ...sample, x: 400, touching: false }])
+  await app.until(() => images(session).length === 2)
+  let image = images(session)[1]
+  expect(grayAt(image, await inflate(image), 300, 300)).toBe(0)
+  await wait(app)
+  expect(images(session).length).toBe(2)
+})
+
+test("a stroke that the image wiped on its way is pushed again, alone", async app => {
+  let { draw, mirror, session } = await setup(app, "portrait", { ackImages: false })
+  await app.until(() => images(session).length === 1) // the page, without the stroke
+  await draw([[200, 300], [400, 300]])
+  session.ack(images(session)[0].seq)
+  await app.until(() => images(session).length === 2)
+  let image = images(session)[1]
+  expect(image.rect).toEqual({ x: 188, y: 288, w: 224, h: 24 })
+  expect(grayAt(image, await inflate(image), 300, 300)).toBe(0)
+  session.ack(image.seq)
+  await wait(app)
+  expect(images(session).length).toBe(2)
+  expect(await mirror.idle()).toBe(true)
 })
 
 test("a window's Strokes draws the live stroke and a ring at the hover", async app => {

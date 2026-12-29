@@ -1,7 +1,13 @@
 // The tablet's copy of a SolidRT subtree: captured off-screen at the
 // tablet's pixels by a snapshot view, its gray packed on the GPU (gray.ts),
-// and pushed to the tablet by dirty rect. Pushes are serialized, and
-// coalesced while one is in flight; each packs and sends only its rect.
+// and pushed to the tablet by dirty rect. Pushes are serialized; what is
+// asked for while one is in flight waits, joined where the areas are near
+// each other (areas.ts). Each push packs and sends only its rect.
+//
+// The server draws the pen's ink itself, so an image captured before a
+// stroke wipes it. A mirror that knows the ink (its option `ink`) keeps
+// clear of that: an area under the stroke in progress waits for the lift,
+// and ink that came in between a capture and its drawing is pushed again.
 //
 // The subtree is laid out as the viewer holds the tablet: in the viewer's
 // pixels (remlink/orientation), and turned into the tablet's in the pack
@@ -28,8 +34,10 @@ import { createShaderTexture, glsl, setTargetParams, setTargetSize } from "@soli
 import type { Link } from "../link.ts"
 import { rectToTablet, viewerSize, type Orientation } from "../orientation.ts"
 import { ENCODING, WAVEFORM, type Rect, type Waveform } from "../protocol.ts"
-import { clip, union } from "../rect.ts"
+import { clip, union, within } from "../rect.ts"
+import { addArea, chunkArea, chunkKey, overlaps } from "./areas.ts"
 import { grayParams, grayShader, graySize, readGrayZlib } from "./gray.ts"
+import type { TabletInk } from "./ink.tsx"
 
 // The capture holds uRegion of the viewer's screen (x, y, w, h).
 const MIRROR_GRAY = glsl`
@@ -80,6 +88,20 @@ export type TabletMirrorOptions = {
    * to `false` if your app must draw something else first.
    */
   pushOnHello?: boolean
+  /**
+   * The ink on the page, from `createTabletInput` or `createTabletInk`. An area
+   * where a stroke is in progress then waits until the pen lifts, so a push
+   * does not remove a part of the stroke. The mirror also pushes the area of a
+   * stroke again, if the stroke came during a push. The ink must be in the
+   * viewer's pixels. Without this option, your app must do this itself.
+   */
+  ink?: Pick<TabletInk, "finished" | "strokeArea">
+  /**
+   * Gets the error when a push fails, for example because the GPU cannot read
+   * the page. The mirror keeps the area for the next push. The default writes
+   * the error to the console. A link that drops is not an error.
+   */
+  onError?: (error: Error) => void
 }
 
 /** The mirror that {@link createTabletMirror} makes. */
@@ -96,7 +118,8 @@ function clipTo(r: Rect, to: Rect): Rect | null {
  * When it changes, call `requestPush` with the area that changed.
  */
 export function createTabletMirror(options: TabletMirrorOptions) {
-  let { link, width, height } = options
+  let { link, width, height, ink } = options
+  let onError = options.onError ?? (e => console.error(`remlink: updating the tablet failed: ${e.message}`))
   let waveform = options.waveform ?? WAVEFORM.AUTO
   let orientationOption = options.orientation
   let orientation = typeof orientationOption === "function" ? orientationOption : () => orientationOption ?? "portrait"
@@ -126,12 +149,18 @@ export function createTabletMirror(options: TabletMirrorOptions) {
 
   let pushing = false
   let disposed = false
-  // What is asked for: the whole region, and a rect of the viewer's pixels.
+  // What is asked for: the whole region, and rects of the viewer's pixels.
   let all = false
-  let dirty: Rect | null = null
+  let areas: Rect[] = []
+  // The area being pushed; it is asked for again if the push fails.
+  let inFlight: Rect | null = null
+  // The areas that failed in this drain; they wait for the next one.
+  let failed: Rect[] = []
+  // A change of the layout dropped an area, and the page was not drawn since.
+  let dropped = false
   // Counts the layout's changes: a push begun under another count is stale.
   let epoch = 0
-  let idleWaiters: (() => void)[] = []
+  let idleWaiters: ((drawn: boolean) => void)[] = []
 
   let layoutKey = (l: ReturnType<typeof layout>) => `${l.orientation} ${l.region ? `${l.region.x},${l.region.y},${l.region.w},${l.region.h}` : "-"}`
   let lastKey: string | undefined
@@ -140,7 +169,10 @@ export function createTabletMirror(options: TabletMirrorOptions) {
     key => {
       if (lastKey !== undefined && key !== lastKey) {
         epoch++
-        dirty = null
+        if (areas.length || failed.length || inFlight) dropped = true
+        areas = []
+        failed = []
+        inFlight = null
       }
       lastKey = key
     },
@@ -149,13 +181,57 @@ export function createTabletMirror(options: TabletMirrorOptions) {
   onCleanup(() => {
     disposed = true
     all = false
-    dirty = null
+    areas = []
   })
+
+  let strokeArea = () => untrack(() => ink?.strokeArea() ?? null)
+
+  /** Whether the pen is drawing in `area`. */
+  function held(area: Rect) {
+    let stroke = strokeArea()
+    return stroke !== null && overlaps(area, stroke)
+  }
+
+  /** Takes the next area to push out of what is asked for; null when there is none, or the pen holds all of it. */
+  function take(region: Rect): Rect | null {
+    if (all && !held(region)) {
+      all = false
+      areas = []
+      return region
+    }
+    areas = areas.flatMap(a => clipTo(a, region) ?? [])
+    let i = areas.findIndex(a => !held(a))
+    return i < 0 ? null : areas.splice(i, 1)[0]
+  }
+
+  /** The part of `area` with ink that is not in `before`, the chunks when its capture began. */
+  function newInk(area: Rect, before: Set<string>): Rect | null {
+    if (!ink) return null
+    let found = strokeArea()
+    if (found && !overlaps(area, found)) found = null
+    for (let chunk of untrack(ink.finished)) {
+      let r = before.has(chunkKey(chunk)) ? null : chunkArea(chunk)
+      if (r && overlaps(area, r)) found = union(found, r)
+    }
+    return found && clipTo(found, area)
+  }
+
+  function report(e: unknown) {
+    try {
+      onError(e instanceof Error ? e : new Error(String(e)))
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
+  /** Whether the tablet has drawn all that was asked for. */
+  let drawn = () => !disposed && !all && !areas.length && !dropped
 
   /*
    * Sends `area` of the capture to the tablet, once it is drawn: a rect in
    * the viewer's pixels, clipped to the region, "all" for the whole region,
-   * null for nothing. A push the link drops keeps its area for the next
+   * null for nothing. An area under the pen waits for the lift
+   * (`ink`). A push the link drops keeps its area for the next
    * one. Nothing is sent while the link is down; the fresh server after it
    * gets "all" (pushOnHello). A rect is of the layout in force: after a turn or a move of the region, push
    * "all", and what was asked for before it is dropped.
@@ -163,25 +239,38 @@ export function createTabletMirror(options: TabletMirrorOptions) {
   function requestPush(area: Rect | "all" | null) {
     if (disposed || !area) return
     if (area === "all") all = true
-    else dirty = union(dirty, area)
+    else areas = addArea(areas, area, strokeArea())
     if (!pushing) drainPushes()
   }
 
   /*
    * Resolves once no push is in flight: what was asked for has gone out,
-   * or waits for what it lacks (the link, the capture's mount, the next
-   * request after a failed push). For an app that draws after the mirror,
-   * and for tests.
+   * or waits for what it lacks (the link, the capture's mount, the pen's
+   * lift, the next request after a failed push); the result tells which. For
+   * an app that draws after the mirror or shows how the push went, and for
+   * tests.
    */
-  function idle(): Promise<void> {
-    if (!pushing) return Promise.resolve()
+  function idle(): Promise<boolean> {
+    if (!pushing) return Promise.resolve(drawn())
     return new Promise(resolve => idleWaiters.push(resolve))
   }
 
   // Requests made before the capture mounted are sent once it has.
   createEffect(packTarget, target => {
-    if (target && (all || dirty) && !pushing) drainPushes()
+    if (target && (all || areas.length) && !pushing) drainPushes()
   })
+
+  // What waited for the pen goes out at the lift, or when the pen is down
+  // elsewhere: a lift and the next pen-down can land together.
+  if (ink) {
+    createEffect(
+      () => ({ stroke: ink.strokeArea(), region: layout().region }),
+      ({ stroke, region }) => {
+        let free = (area: Rect | null) => area !== null && !(stroke && overlaps(area, stroke))
+        if (!pushing && ((all && free(region)) || areas.some(free))) drainPushes()
+      },
+    )
+  }
 
   // A fresh server starts on a blank screen. The effect runs with the
   // "connected" status in, which the push checks.
@@ -204,58 +293,79 @@ export function createTabletMirror(options: TabletMirrorOptions) {
   // reads what is there now.
   async function drainPushes() {
     pushing = true
-    // The push in flight: kept if the link drops it, under the same layout.
-    let inFlight: { area: Rect; epoch: number } | null = null
     try {
       for (;;) {
-        // Out of the caller first: called from an effect (a push at HELLO),
-        // flush() would do nothing there. Then what the app wrote lands,
-        // the layout with it.
-        await Promise.resolve()
-        if (disposed) return
-        flush()
-        if (!(all || dirty) || !untrack(() => link.isConnected())) break
-        let target = untrack(packTarget)
-        if (!target) break
-        let { orientation: o, region: r } = untrack(layout)
-        let area = r && (all ? r : clipTo(dirty!, r))
-        all = false
-        dirty = null
-        if (!r || !area) continue
-        let since = epoch
-        inFlight = { area, epoch: since }
-        let rect = rectToTablet(o, area, width, height)
-        let size = graySize(rect)
-        setTargetSize(target, size.width, size.height)
-        setTargetParams(target, { ...grayParams(rect, { orientation: o, height }), uRegion: [r.x, r.y, r.w, r.h] })
-        // The snapshot re-rasterizes at the next paint, the pack pass after it.
-        for (let i = 0; i < 2; i++) await new Promise(f => requestAnimationFrame(f))
-        if (disposed) return
-        if (stale(since)) {
+        try {
+          // Out of the caller first: called from an effect (a push at HELLO),
+          // flush() would do nothing there. Then what the app wrote lands,
+          // the layout with it.
+          await Promise.resolve()
+          if (disposed) return
+          flush()
+          if (!(all || areas.length) || !untrack(() => link.isConnected())) break
+          let target = untrack(packTarget)
+          if (!target) break
+          let { orientation: o, region: r } = untrack(layout)
+          if (!r) {
+            all = dropped = false
+            areas = []
+            break
+          }
+          let area = take(r)
+          if (!area) break
+          let since = epoch
+          let before = new Set(ink && untrack(ink.finished).map(chunkKey))
+          inFlight = area
+          let rect = rectToTablet(o, area, width, height)
+          let size = graySize(rect)
+          setTargetSize(target, size.width, size.height)
+          setTargetParams(target, { ...grayParams(rect, { orientation: o, height }), uRegion: [r.x, r.y, r.w, r.h] })
+          // The snapshot re-rasterizes at the next paint, the pack pass after it.
+          for (let i = 0; i < 2; i++) await new Promise(f => requestAnimationFrame(f))
+          if (disposed) return
+          if (stale(since)) continue
+          let zlib = await readGrayZlib(target, rect)
+          if (disposed) return
+          if (stale(since)) continue
+          // Ink that the capture does not have: capture again, after the lift.
+          if (newInk(area, before)) {
+            areas = addArea(areas, area, strokeArea())
+            inFlight = null
+            continue
+          }
+          // Not drawn: over, unless all was asked for meanwhile, as at the
+          // HELLO of a server that came up before the old one had gone.
+          if (!(await link.sendImage(rect, zlib, ENCODING.ZLIB, waveform)) && !all) break
           inFlight = null
-          continue
-        }
-        let zlib = await readGrayZlib(target, rect)
-        if (disposed) return
-        if (stale(since)) {
+          if (disposed) return
+          if (stale(since)) continue
+          if (within(r, area)) {
+            dropped = false
+            failed = []
+          }
+          // Ink that came in while the image was on its way: the image wiped it.
+          let wiped = newInk(area, before)
+          if (wiped) areas = addArea(areas, wiped, strokeArea())
+        } catch (e) {
+          if (disposed) return
+          report(e)
+          // Not from a push, so the next round would fail as well.
+          if (!inFlight) break
+          // Set aside: an area that fails each time does not stop the others.
+          failed.push(inFlight)
           inFlight = null
-          continue
         }
-        // Not drawn: over, unless all was asked for meanwhile, as at the
-        // HELLO of a server that came up before the old one had gone.
-        if (!(await link.sendImage(rect, zlib, ENCODING.ZLIB, waveform)) && !all) break
-        inFlight = null
       }
-    } catch (e) {
-      if (!disposed) console.error(`remlink: updating the tablet failed: ${e instanceof Error ? e.message : e}`)
     } finally {
-      // Not drawn, or failed: the area stays asked for, unless the layout
-      // it was of is gone.
-      if (inFlight && !disposed && inFlight.epoch === epoch) dirty = union(dirty, inFlight.area)
+      // Not drawn: the area stays asked for, ahead of the others.
+      // A change of the layout has dropped it (inFlight is null).
+      if (!disposed) areas = [...(inFlight ? [inFlight] : []), ...areas, ...failed]
+      inFlight = null
+      failed = []
       pushing = false
       let waiters = idleWaiters
       idleWaiters = []
-      for (let w of waiters) w()
+      for (let w of waiters) w(drawn())
     }
   }
 
@@ -295,10 +405,18 @@ export function createTabletMirror(options: TabletMirrorOptions) {
     /**
      * Sends an area to the tablet: a rectangle in the viewer's pixels, or
      * "all". If the link drops, the mirror keeps the area for the next push.
-     * When the orientation or the region changes, push "all" again.
+     * Areas that wait go to the tablet one by one. The mirror joins areas that
+     * are near each other. With the option `ink`, an area where a stroke is in
+     * progress waits until the pen lifts. When the orientation or the region changes, push "all" again.
      */
     requestPush,
-    /** Waits until no push is in progress. Use it to draw after the mirror. */
+    /**
+     * Waits until no push is in progress. Use it to draw after the mirror.
+     * Resolves to `true` when the tablet has drawn all that you asked for.
+     * Resolves to `false` when an area still waits, for example for the link or
+     * for the pen to lift. Also resolves to `false` when the orientation or the
+     * region changed before the tablet drew an area. In that case, push "all".
+     */
     idle,
     /**
      * The component that contains the page. Mount it one time, below a parent

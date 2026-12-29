@@ -66,6 +66,8 @@
     "solidrt.createTabletLink.__type.sendImage",
     "solidrt.TabletMirrorOptions.link.__type.hellos",
     "solidrt.createTabletInk.__type.push",
-    "solidrt.createTabletInk.__type.clear"
+    "solidrt.createTabletInk.__type.clear",
+    "solidrt.createTabletInk.__type.undo",
+    "solidrt.createTabletInk.__type.redo"
   ]
 }

@@ -1,6 +1,7 @@
 import { test, expect, type TestApp } from "@solidrt/test"
 import { createSignal, Show } from "solid-js"
 import { rectToTablet, toTablet, viewerSize, type Orientation } from "../src/orientation.ts"
+import type { Rect } from "../src/protocol.ts"
 import { clip } from "../src/rect.ts"
 import { createTabletInput, createTabletLink, type TabletInput, type TabletLink } from "../src/solidrt/index.ts"
 import { inkAreaWithout, type Target } from "../src/targets.ts"
@@ -16,7 +17,7 @@ const A: Target<Id> = { id: "a", rect: { x: 100, y: 100, w: 100, h: 60 } }
 const B: Target<Id> = { id: "b", rect: { x: 210, y: 100, w: 100, h: 60 } }
 
 /** A page's input on a fake tablet that is connected. Points are the viewer's pixels. */
-async function setup(app: TestApp, start: Orientation = "portrait") {
+async function setup(app: TestApp, start: Orientation = "portrait", inkArea?: () => Rect[]) {
   let fake = fakeServer()
   let [orientation, setOrientation] = createSignal<Orientation>(start)
   let [targets, setTargets] = createSignal<Target<Id>[]>([A, B])
@@ -25,7 +26,7 @@ async function setup(app: TestApp, start: Orientation = "portrait") {
   let link!: TabletLink
   let input!: TabletInput
   function Page() {
-    input = createTabletInput<Id>({ link, width: W, height: H, orientation, targets, onTap: id => void taps.push(id) })
+    input = createTabletInput<Id>({ link, width: W, height: H, orientation, targets, inkArea, onTap: id => void taps.push(id) })
     return <view />
   }
   function Root() {
@@ -117,6 +118,39 @@ test("new targets take the taps, and the server inks around them", async app => 
   await finger(950, 930)
   expect(taps).toEqual(["b"])
 })
+
+for (let orientation of ["portrait", "landscape"] as const) {
+  test(`${orientation}: with an ink area only a stroke that starts there is ink, and targets outside it still tap`, async app => {
+    let box = { x: 50, y: 500, w: 800, h: 400 }
+    let [area, setArea] = createSignal([box])
+    let { fake, input, taps, pen } = await setup(app, orientation, area)
+    let view = viewerSize(orientation, W, H)
+    let expected = (areas: Rect[]) => ({
+      type: "setInk",
+      on: true,
+      area: inkAreaWithout([A, B], view.width, view.height, 1, areas).map(r => rectToTablet(orientation, r, W, H)),
+    })
+    expect(inkArea(fake.sessions[0])).toEqual(expected([box]) as never)
+    await pen([[500, 300], [500, 600]]) // from outside into the box
+    expect(input().finished()).toEqual([])
+    expect(input().strokeArea()).toBe(null)
+    await pen([[150, 130]])
+    expect(taps).toEqual(["a"])
+    await pen([[500, 600], [500, 1000]]) // from the box out of it
+    expect(input().finished().length).toBe(1)
+
+    let other = { x: 50, y: 250, w: 800, h: 100 }
+    setArea([other])
+    await app.settle()
+    expect(inkArea(fake.sessions[0])).toEqual(expected([other]) as never)
+    await pen([[500, 300], [600, 300]])
+    expect(input().finished().length).toBe(2)
+    input().undo()
+    await app.settle()
+    expect(input().finished().length).toBe(1)
+    expect(input().canRedo()).toBe(true)
+  })
+}
 
 test("cleared mid-stroke, the stroke stays ink where it crosses a target", async app => {
   let { input, taps, pen } = await setup(app)

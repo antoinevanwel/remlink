@@ -2,8 +2,8 @@
 // the tablet itself (remlink/link's setInk); an app that keeps them has to
 // draw the same strokes on its own page, or its next push wipes them.
 //
-// createTabletInk keeps them, as signals, and the area they touched;
-// Strokes draws them as the server does. An app with a store of its own
+// createTabletInk keeps them, as signals, with undo and redo, and the area
+// they touched; Strokes draws them as the server does. An app with a store of its own
 // uses Strokes alone.
 //
 // Both work in the pixels of the samples they are given: the tablet's, or
@@ -18,20 +18,37 @@ import { ERASER_WIDTH, inkBox, StrokeBuilder, type Chunk, type Hover } from "../
 /** The strokes that {@link createTabletInk} keeps. */
 export type TabletInk = ReturnType<typeof createTabletInk>
 
+/** A whole stroke, pen-down to lift, and the area the server's ink of it can cover. */
+type Stroke = { chunks: Chunk[]; area: Rect | null }
+
 /**
  * Keeps the pen strokes, so that you can draw them on your own page. Call it
- * in a component body. Call `push()` and `clear()` from link callbacks and
- * event handlers.
+ * in a component body. Call `push()`, `clear()`, `undo()` and `redo()`
+ * from link callbacks and event handlers.
  */
 export function createTabletInk() {
   let builder = new StrokeBuilder()
   let [finished, setFinished] = createSignal<Chunk[]>([])
   let [live, setLive] = createSignal<Chunk | null>(null)
   let [hover, setHover] = createSignal<Hover | null>(null)
+  let [strokeArea, setStrokeArea] = createSignal<Rect | null>(null)
+  let [canUndo, setCanUndo] = createSignal(false)
+  let [canRedo, setCanRedo] = createSignal(false)
+  let strokes: Stroke[] = []
+  let undone: Stroke[] = []
+  // The stroke in progress; null while the pen is up.
+  let current: Stroke | null = null
   let touched: Rect | null = null
   // The box of the last sample while the pen is down: the server's next
   // segment starts there, also after a clear.
   let last: Rect | null = null
+
+  /** Brings the signals up to date with the strokes. */
+  function show() {
+    setFinished([...strokes, ...(current ? [current] : [])].flatMap(s => s.chunks))
+    setCanUndo(strokes.length > 0)
+    setCanRedo(undone.length > 0)
+  }
 
   /**
    * Adds the samples that are ink. Use the `ink` of `PenRouter`, or all
@@ -39,42 +56,109 @@ export function createTabletInk() {
    */
   function push(samples: PenSample[]) {
     if (!samples.length) return
-    for (let s of samples) {
+    let changed = false
+    // The builder does not say where a stroke ends: it gets the samples up to
+    // each lift apart.
+    let from = 0
+    let build = (to: number) => {
+      let update = builder.push(samples.slice(from, to))
+      from = to
+      if (current && update.finished.length) {
+        current.chunks.push(...update.finished)
+        changed = true
+      }
+      setLive(update.live)
+      setHover(update.hover)
+    }
+    for (let [i, s] of samples.entries()) {
       if (s.touching) {
         let box = inkBox(s.x, s.y)
+        current ??= { chunks: [], area: null }
+        current.area = union(union(current.area, last), box)
         touched = union(union(touched, last), box)
         last = box
-      } else last = null
+        continue
+      }
+      last = null
+      if (!current) continue
+      build(i + 1)
+      // Without chunks after a clear, when the pen lifts where it was.
+      if (current.chunks.length) {
+        strokes.push(current)
+        undone = []
+      }
+      current = null
     }
-    let update = builder.push(samples)
-    if (update.finished.length) setFinished(chunks => [...chunks, ...update.finished])
-    setLive(update.live)
-    setHover(update.hover)
+    if (from < samples.length) build(samples.length)
+    if (changed) show()
+    setStrokeArea(current?.area ?? null)
   }
 
   /**
    * Removes all strokes. Returns the area that the server's ink can have
    * changed since the last clear, for `requestPush`. Returns `null` when there
-   * is no such area. A stroke in progress continues from its next sample.
+   * is no such area. A stroke in progress continues from its next sample. You
+   * cannot undo a clear: `undo()` and `redo()` start again.
    */
   function clear(): Rect | null {
     let area = touched
     touched = null
     builder.reset()
-    setFinished([])
+    strokes = []
+    undone = []
+    // The pen is still down: what is left of the stroke starts where it is.
+    if (current) current = { chunks: [], area: last }
+    show()
     setLive(null)
     return area
+  }
+
+  /**
+   * Removes the last completed stroke, also if it is a stroke of the eraser.
+   * Returns its area, for `requestPush`. Returns `null` when there is no
+   * stroke to undo.
+   */
+  function undo(): Rect | null {
+    let stroke = strokes.pop()
+    if (!stroke) return null
+    undone.push(stroke)
+    show()
+    return stroke.area
+  }
+
+  /**
+   * Puts back the last stroke that `undo()` removed. Returns its area, for
+   * `requestPush`. Returns `null` when there is no stroke to put back. When a
+   * new stroke is complete, you cannot redo the older ones.
+   */
+  function redo(): Rect | null {
+    let stroke = undone.pop()
+    if (!stroke) return null
+    strokes.push(stroke)
+    show()
+    return stroke.area
   }
 
   return {
     push,
     clear,
+    undo,
+    redo,
+    /** A signal that is `true` when `undo()` can remove a stroke. */
+    canUndo,
+    /** A signal that is `true` when `redo()` can put back a stroke. */
+    canRedo,
     /** A signal with the completed chunks, in drawing order. */
     finished,
     /** A signal with the chunk in progress, or `null`. */
     live,
     /** A signal with the hover position of the pen, or `null`. */
     hover,
+    /**
+     * A signal with the area of the stroke in progress, or `null` when the pen
+     * is up. The mirror uses it, if you give the ink to its option `ink`.
+     */
+    strokeArea,
   }
 }
 

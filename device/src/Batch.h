@@ -1,5 +1,6 @@
 // Pen and touch samples arrive at a few hundred Hz: they are sent in small
-// batches, a frame when 64 have gathered or 8 ms after the first.
+// batches, a frame when 64 have gathered or 8 ms after the first, or at a
+// flush().
 #pragma once
 
 #include <QTimer>
@@ -22,13 +23,15 @@ public:
         else if (!m_timer.isActive()) m_timer.start();
     }
 
-private:
+    // Sends what has gathered now, if anything.
     void flush() {
         m_timer.stop();
+        if (m_samples.isEmpty()) return;
         m_send(m_samples);
         m_samples.clear();
     }
 
+private:
     std::function<void(const QVector<Sample> &)> m_send;
     QVector<Sample> m_samples;
     QTimer m_timer;

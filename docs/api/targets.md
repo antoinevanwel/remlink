@@ -43,7 +43,8 @@ function inkAreaWithout(
    targets: Target<string>[], 
    width: number, 
    height: number, 
-   margin?: number
+   margin?: number, 
+   inkArea?: Rect[]
 ): Rect[];
 ```
 
@@ -58,6 +59,10 @@ the pen position to a whole pixel, and `PenRouter` does not. With a margin
 of 1, a tap on a target never leaves ink. A stroke that starts in the margin
 is ink for the router, but the server does not draw it.
 
+If you give `inkArea`, the result contains only that part of the screen. Give
+the same area to `PenRouter`. The margin then also applies to the edges of
+the ink area, but not to the edges of the screen.
+
 #### Parameters
 
 | Parameter | Type | Default value |
@@ -66,6 +71,7 @@ is ink for the router, but the server does not draw it.
 | `width` | `number` | - |
 | `height` | `number` | - |
 | `margin?` | `number` | `1` |
+| `inkArea?` | [`Rect`](protocol.md#rect)[] | - |
 
 #### Returns
 
@@ -78,6 +84,10 @@ is ink for the router, but the server does not draw it.
 Divides the pen samples into ink and taps. It calls `targets` at each
 pen-down and each lift, so the targets can change.
 
+If you give `inkArea`, a stroke that starts outside its rectangles and not
+on a target is not ink. The router calls it at each pen-down. The default is
+the full screen.
+
 #### Type Parameters
 
 | Type Parameter |
@@ -89,7 +99,7 @@ pen-down and each lift, so the targets can change.
 ##### Constructor
 
 ```ts
-new PenRouter<Id extends string>(targets: () => Target<Id>[]): PenRouter<Id>;
+new PenRouter<Id extends string>(targets: () => Target<Id>[], inkArea?: () => Rect[]): PenRouter<Id>;
 ```
 
 ###### Parameters
@@ -97,6 +107,7 @@ new PenRouter<Id extends string>(targets: () => Target<Id>[]): PenRouter<Id>;
 | Parameter | Type |
 | ------ | ------ |
 | `targets` | () => [`Target`](#target)\<`Id`\>[] |
+| `inkArea?` | () => [`Rect`](protocol.md#rect)[] |
 
 ###### Returns
 
