@@ -30,7 +30,7 @@ the tablet's own UI comes back.
 
 - A reMarkable 2.
 - SSH access to the tablet with a key. remlink cannot type a password. A SolidRT
-  app can [make and install a key itself](docs/solidrt.md#connect-without-the-ssh-program).
+  app can [make and install a key itself](docs/solidrt.md#set-up-a-new-tablet).
 - Bun, Node 22.18 or later, or a different runtime with the standard web
   APIs (`Uint8Array`, `CompressionStream`, web streams).
 
@@ -45,8 +45,11 @@ bundler, or a loader such as `tsx`.
 1. Install the package:
 
    ```sh
-   bun add github:antoinevanwel/remlink#v0.9.0
+   bun add https://github.com/antoinevanwel/remlink/releases/download/v0.10.0/remlink-0.10.0.tgz
    ```
+
+   Do not install a git tag (`github:antoinevanwel/remlink#...`). The server is
+   not in git, only in the package of the release.
 
 2. Connect the tablet by USB.
 
@@ -359,11 +362,11 @@ and the server.
 sh node_modules/remlink/device/deploy.sh [host]
 ```
 
-The script downloads the server for the version of the package from GitHub
-Releases. It copies the server to `/home/root/remlink` on the tablet.
+The script copies the server from the package to `/home/root/remlink` on the
+tablet.
 
 A SolidRT app can also
-[install the server itself](docs/solidrt.md#install-the-server-from-the-app).
+[install the server itself](docs/solidrt.md#set-up-a-new-tablet).
 
 The script uses the first of these hosts that you set:
 

@@ -1,8 +1,8 @@
 name: device
 
 # Cross-compiles the reMarkable server (device/) with the pinned SDK. A tag
-# vX.Y.Z also publishes the server and run.sh as a GitHub Release, which
-# device/deploy.sh downloads when there is no local build.
+# vX.Y.Z also makes a GitHub Release with the package that apps install: the
+# server is in it, but not in git, so each released server comes from here.
 on:
   push:
     branches: [main]
@@ -39,10 +39,15 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: remlink-server
-          path: |
-            device/build/remlink-server
-            device/run.sh
+          path: device/bin/remlink-server
           if-no-files-found: error
+
+      - uses: oven-sh/setup-bun@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+
+      - name: Check the versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: bun test test/package.test.ts
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -56,5 +61,7 @@ jobs:
             echo "tag $TAG does not match package.json ($PKG) and CMakeLists.txt ($SERVER)" >&2
             exit 1
           fi
-          gh release create "$TAG" device/build/remlink-server device/run.sh \
-            --title "$TAG" --generate-notes
+          bun pm pack
+          PACKAGE=remlink-${TAG#v}.tgz
+          tar -tzf "$PACKAGE" package/device/bin/remlink-server
+          gh release create "$TAG" "$PACKAGE" device/bin/remlink-server --title "$TAG" --generate-notes

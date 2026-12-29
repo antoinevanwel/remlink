@@ -1,4 +1,4 @@
-# remlink wire protocol (version 3)
+# remlink wire protocol (version 4)
 
 This protocol connects an app on the computer to `remlink-server` on the
 tablet. It uses the stdin and stdout of one SSH session:
@@ -43,6 +43,7 @@ Different versions can work together.
 |---|---|---|
 | 2 | Added TOUCH. | An older app skips the frames. An older server does not send them. |
 | 3 | Added the rectangles of SET_INK. | An older server ignores the rectangles. It draws ink on the full screen. |
+| 4 | The server sends its pen samples before an ACK. | An older server can send a sample up to 8 ms after the ACK of an image that removed its ink. The app cannot know that the ink is gone. |
 
 ## Server to computer
 
@@ -53,7 +54,7 @@ The server sends this frame one time, at the start.
 | Field | Type | Description |
 |---|---|---|
 | `magic` | 4 bytes | `RMKD` |
-| `proto` | u8 | The protocol version: 3. |
+| `proto` | u8 | The protocol version: 4. |
 | `width` | u16 | The width of the screen in pixels: 1404. |
 | `height` | u16 | The height of the screen in pixels: 1872. |
 | `fw` | u8 length, then bytes | The firmware version, for example `3.29.1.0`. |
@@ -85,6 +86,9 @@ bit is not set, the pen is not near the screen.
 
 The server sent the image to the screen. Wait for the ACK before you send the
 next image. This keeps the app at the speed of the screen.
+
+From version 4, the server first sends the pen samples that it has. Thus, at the
+ACK, the app knows all ink that the image can have removed.
 
 The server sends an ACK for each IMAGE. If it cannot draw an image, it sends the
 ACK immediately. This occurs in these cases:

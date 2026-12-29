@@ -11,9 +11,10 @@
 
 /**
  * The protocol version of these sources. Version 2 added TOUCH. Version 3
- * added the rectangles of SET_INK.
+ * added the rectangles of SET_INK. Version 4 sends the pen samples before an
+ * ACK.
  */
-export const PROTOCOL_VERSION = 3
+export const PROTOCOL_VERSION = 4
 
 /** The type byte of each frame. */
 export const FRAME = {
@@ -62,7 +63,7 @@ export type Waveform = (typeof WAVEFORM)[keyof typeof WAVEFORM]
 /** A rectangle of the screen, in screen pixels. */
 export type Rect = { x: number; y: number; w: number; h: number }
 
-/** The first frame of a server. Touch input needs `proto` 2 or later. Ink rectangles need `proto` 3 or later. */
+/** The first frame of a server. Touch input needs `proto` 2 or later. Ink rectangles need `proto` 3 or later. The option `ink` of a mirror needs `proto` 4 or later. */
 export type Hello = {
   type: "hello"
   /** The protocol version of the server. */

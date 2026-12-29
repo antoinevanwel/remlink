@@ -15,7 +15,7 @@ tablet. It gives you these parts:
 
 To install remlink and the server, first do steps 1 to 3 of the
 [quick start](../README.md#quick-start). Your app can also
-[install the server itself](#install-the-server-from-the-app). The [API reference](api/solidrt.md)
+[install the server itself](#set-up-a-new-tablet). The [API reference](api/solidrt.md)
 describes all functions and options.
 
 ## Contents
@@ -23,7 +23,8 @@ describes all functions and options.
 - [Requirements](#requirements)
 - [Show a page on the tablet](#show-a-page-on-the-tablet)
 - [Connect without the ssh program](#connect-without-the-ssh-program)
-- [Install the server from the app](#install-the-server-from-the-app)
+- [Set up a new tablet](#set-up-a-new-tablet)
+- [Update the server](#update-the-server)
 - [Use the pen and touch input](#use-the-pen-and-touch-input)
 - [Get the page as an image](#get-the-page-as-an-image)
 - [Send an image or a video frame](#send-an-image-or-a-video-frame)
@@ -83,94 +84,140 @@ an area still waits. To show errors to the user, use the option `onError`.
 By default, the link starts the `ssh` program of the computer. iOS does not let
 an app start a program, and Android has no `ssh`. For these platforms, use
 `spawnSsh`. It connects with `flux:ssh`, the SSH client of the SolidRT runtime.
+The user then also needs no terminal and no key.
+
+`spawnSsh` needs a [pairing](#set-up-a-new-tablet). This example reads it from a
+file:
 
 ```ts
 import { file } from "flux:fs"
-import { createTabletLink, spawnSsh, USB_HOST } from "remlink/solidrt"
+import { createTabletLink, spawnSsh, loginOptions, USB_HOST } from "remlink/solidrt"
 
-let tablet = createTabletLink({
-  hosts: () => [USB_HOST],
-  spawn: spawnSsh(async () => ({
-    auth: { privateKey: await file("tablet-key").text() },
-    hostKey: await file("tablet-host-key.json").json(),
-  })),
-})
+let ssh = async () => loginOptions(await file("tablet.json").json())
+let tablet = createTabletLink({ hosts: () => [USB_HOST], spawn: spawnSsh(ssh) })
 ```
 
-`spawnSsh` does not read `~/.ssh/config`. Write each host as
-`user@address` or `address`. The default user is `root`.
-
-Before the first connection, pair the app with the tablet. The app makes a key
-of its own and installs it with the password of the tablet. The user finds the
-password in the settings of the tablet.
-
-```ts
-import { file } from "flux:fs"
-import { connect, generateKey, type HostKey } from "flux:ssh"
-
-const INSTALL_KEY = "umask 077; mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
-
-async function pair(address: string, password: string, accept: (key: HostKey) => Promise<boolean>) {
-  let key = generateKey({ comment: "my app" })
-  let session = await connect(address, { username: "root", auth: { password }, hostKey: accept })
-  try {
-    let { success, stderr } = await session.command(INSTALL_KEY, { stdin: `\n${key.publicKey}\n` }).output()
-    if (!success) throw new Error(`The tablet did not take the key: ${stderr}`)
-    await file("tablet-key").write(key.privateKey, { private: true, atomic: true })
-    let { type, fingerprint } = session.hostKey
-    await file("tablet-host-key.json").write(JSON.stringify({ type, fingerprint }))
-  } finally {
-    session.close()
-  }
-}
-```
-
-- `accept` shows the fingerprint of the tablet to the user. It returns `true`
-  if the user accepts the fingerprint. This check occurs before the app sends
-  the password.
-- Pair again if the tablet gets a new host key or loses the key of the app.
+- The link calls `ssh` at each connection. Do not wait for the user in it.
+- `~/.ssh/config` has no effect. A host is `user@address` or `address`.
+- To use a key that you have already, write the
+  [`SshOptions`](api/solidrt.md#sshoptions) yourself.
 
 If you write your own `spawn` with `flux:ssh`, do not call `kill()` of the
 child. It kills the launcher on the tablet, and the tablet's own UI does not
 come back. Call `close()` of the child or of the session.
 
-## Install the server from the app
+## Set up a new tablet
 
-`installServer` downloads the server from GitHub Releases and copies it to the
-tablet. It does the same as `deploy.sh`, but it does not need a computer. First
-pair the app with the tablet. Then give `installServer` the same host and the
-same options as `spawnSsh`:
+These functions set up a tablet from the app. The user needs only the USB cable
+and the password of the tablet.
+
+| Function | Description |
+|---|---|
+| [`pairTablet`](api/solidrt.md#pairtablet) | Logs in with the password, and adds a key of the app to the tablet. |
+| [`loginOptions`](api/solidrt.md#loginoptions) | Gives the options for the other functions. |
+| [`installServer`](api/solidrt.md#installserver) | Copies the server to the tablet. |
+| [`findWifi`](api/solidrt.md#findwifi) | Finds the WiFi address of the tablet, and logs in there as a test. |
+
+[`examples/setup.tsx`](../examples/setup.tsx) is a complete app with a setup
+screen. Copy it, and change the texts and the style. These are the steps:
 
 ```ts
 import { file } from "flux:fs"
-import { installServer, SERVER_VERSION, spawnSsh, USB_HOST } from "remlink/solidrt"
+import { findWifi, installServer, pairTablet, loginOptions, USB_HOST } from "remlink/solidrt"
 
-let ssh = async () => ({
-  auth: { privateKey: await file("tablet-key").text() },
-  hostKey: await file("tablet-host-key.json").json(),
-})
-let spawn = spawnSsh(ssh) // for createTabletLink
+async function setUp(password: string) {
+  let pairing = await pairTablet({ password, comment: "my app" })
+  await file("tablet.json").write(JSON.stringify(pairing), { private: true, atomic: true })
 
-// For an "Install" button:
-async function install() {
-  await installServer(USB_HOST, ssh, { signal: AbortSignal.timeout(120_000) })
-}
-
-// For an "Update" button:
-function hasOtherServer() {
-  let status = tablet.status()
-  return status.state === "connected" && status.hello.server !== SERVER_VERSION
+  let ssh = loginOptions(pairing)
+  await installServer(USB_HOST, ssh)
+  let wifi = await findWifi(ssh, { turnOn: true })
+  return wifi.address // null: use only USB. `wifi.reason` tells why.
 }
 ```
 
-- The device must have access to the internet and to the tablet at the same
-  time. The download is approximately 5 MB.
-- The promise rejects if the installation fails. Show the message of the error
-  to the user. The tablet keeps the server that it had.
-- If the link has the status `error`, it tries again after 3 s. It then finds
-  the new server.
-- If the link is connected, the old server continues. To use the new server,
-  call `disconnect()` and then `connect()`.
+> [!IMPORTANT]
+> The pairing contains a private key. The key gives full access to the tablet.
+> Store the pairing with `private: true`, and do not send it to other devices.
+
+- The user finds the password in the settings of the tablet. The app does not
+  need it again.
+- By USB, `pairTablet` does not ask the user to check the key of the tablet. Tell
+  the user to connect the cable first. Without the cable, a different device on
+  the network can have the address, and it then gets the password.
+- For a different host, you must give the option `hostKey`.
+- To pair again, give the old pairing as the option `pairing`. The tablet then
+  gets no second key.
+- The server is a part of the app. The installation does not need the internet.
+
+### Use WiFi
+
+Put the WiFi address before the USB address: `hosts: () => [wifiHost, USB_HOST]`.
+
+The router can give the tablet a different address later. The link then connects
+by USB, if the cable is connected. Read the address again at that time:
+
+```ts
+import { findWifi, loginOptions, USB_HOST, type Pairing } from "remlink/solidrt"
+
+function followAddress(pairing: Pairing, store: (address: string) => void) {
+  tablet.onStatus(async status => {
+    if (status.state !== "connected" || status.host !== USB_HOST) return
+    let wifi = await findWifi(loginOptions(pairing)).catch(() => null)
+    if (wifi?.address) store(wifi.address)
+  })
+}
+```
+
+### Show the errors
+
+The errors have a `code`, so that your app can use its own words:
+
+| Error | Code | Meaning |
+|---|---|---|
+| `SshError` | `auth` | The password is not correct, or the tablet does not have the key of the app. |
+| `SshError` | `unreachable`, `timeout` | The tablet does not answer. |
+| `SshError` | `host-key` | This is not the tablet of the pairing. |
+| `SshError` | `disconnected` | The connection stopped. |
+| `SetupError` | `pair` | The tablet did not take the key. |
+| `SetupError` | `copy` | The tablet did not take the server. It keeps the server that it had. |
+| `SetupError` | `start` | The new server is on the tablet, but the link did not connect to it. |
+
+Import `SshError` from `flux:ssh`, and `SetupError` from `remlink/solidrt`.
+
+## Update the server
+
+A new version of remlink can have a new server. `serverState` compares the
+server on the tablet with the server in your app. Offer an update only for
+`"older"`. A `"newer"` server comes from a different app, and it also works with
+your app.
+
+```ts
+import { serverState, updateServer, type SshOptionsFor } from "remlink/solidrt"
+
+function needsUpdate() {
+  let status = tablet.status()
+  return status.state === "connected" && serverState(status.hello) === "older"
+}
+
+// For an "Update" button. `ssh` is the same as for spawnSsh.
+async function update(ssh: SshOptionsFor) {
+  let hello = await updateServer(tablet, ssh, { signal: AbortSignal.timeout(120_000) })
+  console.log("The tablet has server", hello.server)
+}
+```
+
+`updateServer` installs the server and connects again. It resolves when the new
+server has started. The screen is then blank, and the mirror sends the page.
+
+These features need a server with a minimum `proto`. The app finds it in
+`status.hello.proto`:
+
+| Feature | `proto` | Server |
+|---|---|---|
+| Touch input | 2 | 0.3.0 |
+| Ink areas: `inkArea`, and targets without ink | 3 | 0.3.0 |
+| The option `ink` of the mirror | 4 | 0.10.0 |
 
 ## Use the pen and touch input
 

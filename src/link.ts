@@ -163,6 +163,7 @@ export function createLink(options: LinkOptions) {
   let touchListeners = new Set<(samples: TouchSample[]) => void>()
   let helloListeners = new Set<(hello: Hello) => void>()
   let wanted = false
+  let disposed = false
   // Each connect() starts a new run; a run left over from before a
   // disconnect() sees its id is stale and stops, so two never overlap.
   let runId = 0
@@ -328,6 +329,8 @@ export function createLink(options: LinkOptions) {
   }
 
   return {
+    /** The path of the launcher on the tablet, from the options. */
+    remoteCommand,
     /** Returns the current status. */
     status: () => status,
     /** Tells if the state is `connected`. */
@@ -365,9 +368,12 @@ export function createLink(options: LinkOptions) {
       helloListeners.add(fn)
       return () => helloListeners.delete(fn)
     },
-    /** Connects. If the link drops, it connects again until you stop it. */
+    /**
+     * Connects. If the link drops, it connects again until you stop it. After
+     * `dispose()`, it does nothing.
+     */
     connect() {
-      if (wanted) return
+      if (wanted || disposed) return
       wanted = true
       loop(++runId)
     },
@@ -387,12 +393,15 @@ export function createLink(options: LinkOptions) {
     },
     /**
      * Kills the session immediately. It does not tell the server to quit
-     * first. Use it for teardown.
+     * first. Use it for teardown: the link does not connect again.
      */
     dispose() {
+      disposed = true
       wanted = false
       runId++
       session?.proc.kill()
+      // For who still waits on the link, such as an update.
+      if (status.state !== "idle") setStatus({ state: "idle" })
     },
     /**
      * Sets where the server draws the ink: on the full screen (`true`, the

@@ -393,11 +393,12 @@ Takes the next bytes. Returns the frames that are complete.
 ### PROTOCOL\_VERSION
 
 ```ts
-const PROTOCOL_VERSION: 3 = 3;
+const PROTOCOL_VERSION: 4 = 4;
 ```
 
 The protocol version of these sources. Version 2 added TOUCH. Version 3
-added the rectangles of SET_INK.
+added the rectangles of SET_INK. Version 4 sends the pen samples before an
+ACK.
 
 ***
 
@@ -581,7 +582,7 @@ type Hello = {
 };
 ```
 
-The first frame of a server. Touch input needs `proto` 2 or later. Ink rectangles need `proto` 3 or later.
+The first frame of a server. Touch input needs `proto` 2 or later. Ink rectangles need `proto` 3 or later. The option `ink` of a mirror needs `proto` 4 or later.
 
 #### Properties
 

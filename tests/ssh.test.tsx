@@ -1,26 +1,27 @@
 import { expect, test, type TestApp } from "@solidrt/test"
-import { which, command } from "flux:subprocess"
 import { file } from "flux:fs"
-import { listen } from "flux:net"
-import { serve } from "flux:http"
-import { generateKey, type HostKeyPin } from "flux:ssh"
-import { createTabletLink, installServer, spawnSsh, type SshOptions, type ServerProcess, type TabletLink } from "../src/solidrt/index.ts"
+import type { HostKeyPin } from "flux:ssh"
+import {
+  createTabletLink,
+  installServer,
+  SetupError,
+  spawnSsh,
+  loginOptions,
+  type ServerProcess,
+  type SshOptions,
+  type TabletLink,
+} from "../src/solidrt/index.ts"
+import { installFiles } from "../src/solidrt/install.ts"
+import serverFile from "../device/bin/remlink-server" with { type: "binary" }
+import launcherFile from "../device/run.sh" with { type: "binary" }
 import { encodeHello } from "../src/protocol.ts"
+import { rejection, sh, withSshd } from "./sshd.ts"
 
-// spawnSsh and installServer against a real OpenSSH server on this computer: it needs `sshd`
-// on the PATH, and runs it as the user of the test, on a free loopback port,
-// with keys of its own. A web server in the test has the release. The launcher is a shell script that plays
-// device/run.sh and the server behind it.
+// spawnSsh and installServer against a real OpenSSH server on this computer
+// (sshd.ts). The launcher is a shell script that plays device/run.sh and the
+// server behind it.
 
-const LOOPBACK = "127.0.0.1"
 const HELLO = encodeHello({ proto: 3, width: 1404, height: 1872, firmware: "3", server: "test" })
-
-/** Runs `script` with sh; `args` are its $1, $2, ... Returns its stdout. */
-async function sh(script: string, ...args: string[]): Promise<string> {
-  let { success, stdout, stderr } = await command("sh", ["-c", script, "sh", ...args]).output()
-  if (!success) throw new Error(`${script}: ${stderr}`)
-  return String(stdout).trim()
-}
 
 // Says HELLO, reads its stdin to the end as the server does, and must then
 // put "restored" in the state file, however the session ended.
@@ -49,36 +50,15 @@ type Tablet = {
 
 /** A test with a server of its own, which ends with it. */
 function sshTest(name: string, body: (tablet: Tablet, app: TestApp) => Promise<void>) {
-  test(name, async app => {
-    let sshd = which("sshd")
-    if (!sshd) throw new Error("these tests need sshd (OpenSSH) on the PATH")
-    let dir = await sh("mktemp -d")
-    let path = (name: string) => `${dir}/${name}`
-    try {
-      let key = generateKey()
-      await file(path("authorized_keys")).write(key.publicKey + "\n")
+  test(name, app =>
+    withSshd(async ({ host, port, dir, pairing }) => {
+      let path = (name: string) => `${dir}/${name}`
       await file(path("hello")).write(HELLO)
       await file(path("state")).write("")
       await file(path("run.sh")).write(LAUNCHER)
       await file(path("fail.sh")).write("#!/bin/sh\necho 'run.sh: giving up' >&2\nexit 1\n")
-      await sh('chmod +x "$1"/*.sh; ssh-keygen -q -t ed25519 -N "" -C "" -f "$1/host"', dir)
-      let free = await listen(0, { host: LOOPBACK })
-      let port = free.localPort
-      free.close()
-      let config = [
-        `ListenAddress ${LOOPBACK}:${port}`,
-        `HostKey ${path("host")}`,
-        `PidFile ${path("pid")}`,
-        `AuthorizedKeysFile ${path("authorized_keys")}`,
-        "StrictModes no",
-        "UsePAM no",
-        "PasswordAuthentication no",
-      ]
-      await file(path("config")).write(config.join("\n") + "\n")
-      await sh('"$1" -f "$2/config" -E "$2/log"; for i in $(seq 50); do [ -s "$2/pid" ] && exit; sleep 0.1; done; cat "$2/log" >&2; exit 1', sshd, dir)
-      let fingerprint = (await sh('ssh-keygen -l -f "$1/host.pub"', dir)).split(" ")[1]
-      let options: SshOptions = { auth: { privateKey: key.privateKey }, hostKey: { type: "ssh-ed25519", fingerprint }, port }
-      let host = `${await sh("id -un")}@${LOOPBACK}`
+      await sh('chmod +x "$1"/*.sh', dir)
+      let options: SshOptions = { ...loginOptions(pairing), port }
       await body(
         {
           host,
@@ -90,10 +70,8 @@ function sshTest(name: string, body: (tablet: Tablet, app: TestApp) => Promise<v
         },
         app,
       )
-    } finally {
-      await sh('[ -s "$1/pid" ] && kill "$(cat "$1/pid")"; rm -r "$1"', dir)
-    }
-  })
+    }),
+  )
 }
 
 async function text(stream: ReadableStream<Uint8Array>): Promise<string> {
@@ -211,37 +189,12 @@ sshTest("a key file that is not there is not a missing server", async ({ host, o
   expect(error.includes("not installed")).toBe(false)
 })
 
-/** Serves `files` as a release while `body` runs with its URL. */
-async function withRelease(files: Record<string, string | Uint8Array>, body: (releaseUrl: string) => Promise<void>) {
-  let server = serve({
-    host: LOOPBACK,
-    fetch: request => {
-      let data = files[request.url.slice(1)]
-      return data === undefined ? new Response("", { status: 404 }) : new Response(data)
-    },
-  })
-  try {
-    await body(`http://${LOOPBACK}:${server.port}`)
-  } finally {
-    await server.close()
-  }
-}
-
-/** The error that `promise` rejects with. */
-async function rejection(promise: Promise<unknown>): Promise<any> {
-  try {
-    await promise
-  } catch (e) {
-    return e
-  }
-  throw new Error("the promise did not reject")
-}
-
 const SERVER = new Uint8Array(3_000_000).map((_, i) => i * 31)
+const bytes = (text: string) => new TextEncoder().encode(text)
 
-sshTest("installServer puts a server on the tablet that a session can start", async ({ host, options, path, run }) => {
+sshTest("the installed files are complete, and a session can start them", async ({ host, options, path, run }) => {
   let remoteCommand = path("new/remlink/run.sh")
-  await withRelease({ "remlink-server": SERVER, "run.sh": "#!/bin/sh\necho runs\n" }, releaseUrl => installServer(host, () => options, { remoteCommand, releaseUrl }))
+  await installFiles(host, () => options, { server: SERVER, launcher: bytes("#!/bin/sh\necho runs\n") }, { remoteCommand })
   let installed = new Uint8Array(await file(path("new/remlink/remlink-server")).arrayBuffer())
   expect(installed.length).toBe(SERVER.length)
   expect(installed.every((b, i) => b === SERVER[i])).toBe(true)
@@ -249,38 +202,36 @@ sshTest("installServer puts a server on the tablet that a session can start", as
   expect(await text(run("new/remlink/run.sh").stdout)).toBe("runs\n")
 })
 
-sshTest("an installation without its download keeps the old server", async ({ host, options, path }) => {
-  await withRelease({ "remlink-server": SERVER }, async releaseUrl => {
-    let error = await rejection(installServer(host, options, { remoteCommand: path("run.sh"), releaseUrl }))
-    expect(error.message).toBe(`could not download ${releaseUrl}/run.sh: HTTP 404`)
-  })
-  expect(await file(path("run.sh")).text()).toBe(LAUNCHER)
-  expect(await file(path("remlink-server")).exists()).toBe(false)
+sshTest("installServer installs the server and the launcher of this package", async ({ host, options, path }) => {
+  await installServer(host, options, { remoteCommand: path("new/run.sh") })
+  let read = async (name: string) => new Uint8Array(await file(path(name)).arrayBuffer())
+  expect(await read("new/run.sh")).toEqual(launcherFile)
+  let installed = await read("new/remlink-server")
+  expect(installed.length).toBe(serverFile.length)
+  expect(installed.every((b, i) => b === serverFile[i])).toBe(true)
 })
 
 sshTest("an installation that stops halfway keeps the old server", async ({ host, options, path }) => {
   await file(path("remlink-server")).write("old")
-  await withRelease({ "remlink-server": new Uint8Array(60_000_000), "run.sh": "new" }, async releaseUrl => {
-    let stop = new AbortController()
-    let failed = rejection(installServer(host, options, { remoteCommand: path("run.sh"), releaseUrl, signal: stop.signal }))
-    await sh('for i in $(seq 1000); do [ -s "$1" ] && exit; sleep 0.01; done; echo "no copy" >&2; exit 1', path("remlink-server.new"))
-    stop.abort(new Error("the user left"))
-    expect((await failed).message).toBe("the user left")
-  })
+  let stop = new AbortController()
+  let files = { server: new Uint8Array(60_000_000), launcher: bytes("new") }
+  let failed = rejection(installFiles(host, options, files, { remoteCommand: path("run.sh"), signal: stop.signal }))
+  await sh('for i in $(seq 1000); do [ -s "$1" ] && exit; sleep 0.01; done; echo "no copy" >&2; exit 1', path("remlink-server.new"))
+  stop.abort(new Error("the user left"))
+  expect((await failed).message).toBe("the user left")
   expect(await file(path("remlink-server")).text()).toBe("old")
   expect(await file(path("run.sh")).text()).toBe(LAUNCHER)
 })
 
 test("installServer refuses a path that the link could not start", async () => {
   for (let remoteCommand of ["run.sh", "/run.sh", "~/remlink/run.sh", "/home/my tablet/run.sh", "/home/$x/run.sh", "/home/root/"]) {
-    let error = await rejection(installServer("nowhere", () => { throw new Error("no login") }, { remoteCommand, releaseUrl: "http://127.0.0.1:1" }))
+    let error = await rejection(installServer("nowhere", () => { throw new Error("no login") }, { remoteCommand }))
     expect(error.message).toBe(`remoteCommand must be a plain absolute path: ${remoteCommand}`)
   }
 })
 
 sshTest("a tablet that cannot take the server says why", async ({ host, options, path }) => {
-  await withRelease({ "remlink-server": SERVER, "run.sh": "new" }, async releaseUrl => {
-    let error = await rejection(installServer(host, options, { remoteCommand: path("hello/run.sh"), releaseUrl })) // `hello` is a file
-    expect(/^could not install the server: mkdir: .*hello/.test(error.message) || error.message).toBe(true)
-  })
+  let error = await rejection(installServer(host, options, { remoteCommand: path("hello/run.sh") })) // `hello` is a file
+  expect(error instanceof SetupError && error.code).toBe("copy")
+  expect(/^could not install the server: mkdir: .*hello/.test(error.message) || error.message).toBe(true)
 })

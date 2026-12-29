@@ -6,6 +6,7 @@
       "name": "remlink",
       "devDependencies": {
         "@solidrt/cli": "0.0.99",
+        "@solidrt/components": "0.0.99",
         "@solidrt/core": "0.0.99",
         "@solidrt/flux-types": "0.0.99",
         "@solidrt/test": "0.0.99",
@@ -107,6 +108,8 @@
     "@solidjs/universal": ["@solidjs/universal@2.0.6", "", { "peerDependencies": { "solid-js": "^2.0.6" } }, "sha512-AEx/Qw1EFj1PDBmF0vBw8EEApCNtrZxaaVXfIjDFn1Q9CY3WixzXm5zO0zeSuH2rzq2SpNZ/LaiGafOpFlYJSg=="],
 
     "@solidrt/cli": ["@solidrt/cli@0.0.99", "", { "dependencies": { "@babel/core": "^7.29.21", "@babel/plugin-syntax-jsx": "^7.29.17", "@babel/preset-typescript": "^7.29.17", "@clack/prompts": "^1.9.0", "@jridgewell/remapping": "^2.3.0", "@jridgewell/trace-mapping": "^0.3.25", "@modelcontextprotocol/sdk": "^1.32.3", "@solidjs/babel-plugin": "2.0.5", "bonjour-service": "^1.4.0", "qrcode-generator": "^2.0.4", "zod": "^4.6.7" }, "optionalDependencies": { "@solidrt/darwin-arm64": "0.0.99", "@solidrt/linux-arm64-gnu": "0.0.99", "@solidrt/linux-x64-gnu": "0.0.99", "@solidrt/win32-x64-msvc": "0.0.99" }, "peerDependencies": { "typescript": "^7.1.2" }, "bin": { "sol": "bin/sol" } }, "sha512-JHQoI92EhhLoLMyoT00eY8PfQHtU3XkmxOhcaDv/8DeNz/ECES6JOrt0WGQ6Qm9kFL6kygfK+ZW6ehCYks3mew=="],
+
+    "@solidrt/components": ["@solidrt/components@0.0.99", "", { "dependencies": { "qrcode-generator": "^2.0.4" }, "peerDependencies": { "@solidjs/signals": "2.0.6", "@solidrt/core": "0.0.99" } }, "sha512-TO8ib+qVC2eBEbW8gdzP7Sha5Z+YcizYF41Q0LwbZOnzzS/yr8GIlNWUqjN9etAIEprHnPSHv5Chr9UNwrCjAg=="],
 
     "@solidrt/core": ["@solidrt/core@0.0.99", "", { "peerDependencies": { "@solidjs/signals": "2.0.6", "@solidjs/universal": "2.0.6", "solid-js": "2.0.6" } }, "sha512-aDSqtMhWSf9PD6p4h29C0Gm6OsNeTT/Kjeg34EBeSl7Dc6DrTKjmqjkvAfprjBALP7RI9WozcPUriEUacztj3A=="],
 

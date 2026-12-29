@@ -1,4 +1,5 @@
 build/
-sdk/
+bin/
+sdk*/
 sdk.download.sh*
 release/

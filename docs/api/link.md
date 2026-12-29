@@ -8,6 +8,7 @@ Connects to the tablet, gets the input and sends images.
 
 ```ts
 function createLink(options: LinkOptions): {
+  remoteCommand: string;
   status: () => LinkStatus;
   isConnected: () => boolean;
   onStatus(fn: (status: LinkStatus) => void): () => boolean;
@@ -37,15 +38,16 @@ Makes a link to the tablet. The link does not connect until you call
 
 | Name | Type | Description |
 | ------ | ------ | ------ |
+| `remoteCommand` | `string` | The path of the launcher on the tablet, from the options. |
 | `status()` | () => [`LinkStatus`](#linkstatus) | Returns the current status. |
 | `isConnected()` | () => `boolean` | Tells if the state is `connected`. |
 | `onStatus()` | (`fn`: (`status`: [`LinkStatus`](#linkstatus)) => `void`) => () => `boolean` | Calls `fn` with each new status. |
 | `onPen()` | (`fn`: (`samples`: [`PenSample`](protocol.md#pensample)[]) => `void`) => () => `boolean` | Calls `fn` with each batch of pen samples. If the link drops or you call `disconnect()` while the pen is on or near the screen, `fn` gets one more sample. That sample has `cancelled` set, and `touching` and `inRange` are `false`. Thus each stroke has an end. |
 | `onTouch()` | (`fn`: (`samples`: [`TouchSample`](protocol.md#touchsample)[]) => `void`) => () => `boolean` | Calls `fn` with each batch of touch samples. A hand that rests on the screen also gives samples. Use `PalmFilter` to remove them. If the link drops or you call `disconnect()` while a contact is down, the contact gets a last sample with `cancelled` set. The finger did not lift, so this is not a tap. |
 | `onHello()` | (`fn`: (`hello`: [`Hello`](protocol.md#hello)) => `void`) => () => `boolean` | Calls `fn` after each connection. The screen is then blank, so send the page here. |
-| `connect()` | () => `void` | Connects. If the link drops, it connects again until you stop it. |
+| `connect()` | () => `void` | Connects. If the link drops, it connects again until you stop it. After `dispose()`, it does nothing. |
 | `disconnect()` | () => `void` | Tells the server to quit. The tablet's own UI comes back. If `ssh` does not stop, the link kills it. |
-| `dispose()` | () => `void` | Kills the session immediately. It does not tell the server to quit first. Use it for teardown. |
+| `dispose()` | () => `void` | Kills the session immediately. It does not tell the server to quit first. Use it for teardown: the link does not connect again. |
 | `setInk()` | (`area`: [`InkArea`](#inkarea)) => `void` | Sets where the server draws the ink: on the full screen (`true`, the default), nowhere (`false`), or only in a list of rectangles. With rectangles, the server draws a stroke only if it starts in a rectangle. It draws only the parts that stay in the rectangles. `onPen` always gets all samples. You can call this at any time. The link keeps the setting and sends it to each server. A server with a `proto` before 3 does not know rectangles, and draws on the full screen. |
 | `clear()` | (`waveform?`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | Makes the screen white. Resolves to `true` when the command is sent, because the server does not acknowledge it. Resolves to `false` when there is no link. |
 | `sendImage()` | (`rect`: [`Rect`](protocol.md#rect), `data`: `Uint8Array`, `encoding`: [`Encoding`](protocol.md#encoding-1), `waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | Sends an image to `rect`. Only that rectangle changes. `data` is 8-bit gray, one byte for each pixel: 0 is black, 255 is white. `encoding` tells how `data` is compressed. Resolves to `true` when the tablet has drawn the image. Resolves to `false` when there is no link or when the link drops first. In that case, send the area again later. The tablet can have drawn the image also when the result is `false`, because the answer can get lost. The promise never rejects. |

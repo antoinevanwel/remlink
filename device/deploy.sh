@@ -4,32 +4,16 @@
 # Uploads under a temporary name and renames, so it also works while the
 # server is running (the running process keeps the old file).
 #
-# Deploys the prebuilt server of this package's version, downloaded once from
-# its GitHub Release, so deploying needs no SDK. REMLINK_SERVER names another
-# server binary to deploy instead, such as your own build
-# (`bun run device:deploy-build` deploys device/build/remlink-server).
+# The server is the one in this package, device/bin/remlink-server.
+# REMLINK_SERVER names another server binary to deploy instead.
 set -e
 HOST=${1:-${REMLINK_HOST:-root@10.11.99.1}}
 DIR=$(cd "$(dirname "$0")" && pwd)
 R=/home/root/remlink
-REPO=antoinevanwel/remlink
-
-if [ -n "$REMLINK_SERVER" ]; then
-    SERVER=$REMLINK_SERVER
-    if [ ! -f "$SERVER" ]; then
-        echo "REMLINK_SERVER: no file $SERVER" >&2
-        exit 1
-    fi
-else
-    VERSION=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$DIR/../package.json")
-    SERVER="$DIR/release/v$VERSION/remlink-server"
-    if [ ! -f "$SERVER" ]; then
-        URL="https://github.com/$REPO/releases/download/v$VERSION/remlink-server"
-        echo "downloading $URL"
-        mkdir -p "$(dirname "$SERVER")"
-        curl -fL --progress-bar -o "$SERVER.part" "$URL"
-        mv "$SERVER.part" "$SERVER"
-    fi
+SERVER=${REMLINK_SERVER:-$DIR/bin/remlink-server}
+if [ ! -f "$SERVER" ]; then
+    echo "no server $SERVER: install remlink from its GitHub Release, or run \`bun run device:build\` in its repository" >&2
+    exit 1
 fi
 
 ssh "$HOST" "mkdir -p $R"

@@ -1,0 +1,5 @@
+{
+  // As the tests of the SolidRT module: `sol check` takes the nearest one.
+  "extends": "../tests/tsconfig.json",
+  "include": ["."]
+}

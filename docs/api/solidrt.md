@@ -320,16 +320,18 @@ function installServer(
 ): Promise<void>;
 ```
 
-Installs the server on the tablet, or updates it. The app must have access
-to the internet and to the tablet. It does not need an `ssh` program, so it
-can also do this on iOS and Android.
+Installs the server on the tablet, or updates it. The server is a part of
+the app, so this does not need the internet. It does not need an `ssh`
+program, so it also works on iOS and Android.
 
 `host` and `ssh` are the same as for the link and [spawnSsh](#spawnssh). The
-promise rejects if a download, the login or a copy fails. The tablet then
-keeps the server that it had.
+promise rejects with an `SshError` of `flux:ssh` if the login fails or the
+connection drops, and with a [SetupError](#setuperror) if the tablet does not take
+the files. The tablet then keeps the server that it had.
 
 You can call the function during a session. The new server starts at the
-next connection.
+next connection. To install and connect again in one step, use
+[updateServer](#updateserver).
 
 #### Parameters
 
@@ -342,6 +344,99 @@ next connection.
 #### Returns
 
 `Promise`\<`void`\>
+
+***
+
+### serverState()
+
+```ts
+function serverState(hello: Pick<Hello, "server">): "current" | "older" | "newer";
+```
+
+Compares the server on the tablet with [SERVER\_VERSION](#server_version). Offer an
+update only for `"older"`. A `"newer"` server comes from an app with a newer
+remlink, and it also works with this app.
+
+A version that is not three numbers, such as `"fake"` of `fakeServer()`,
+gives `"current"`.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `hello` | `Pick`\<[`Hello`](protocol.md#hello), `"server"`\> |
+
+#### Returns
+
+`"current"` \| `"older"` \| `"newer"`
+
+***
+
+### updateServer()
+
+```ts
+function updateServer(
+   link: {
+  remoteCommand: string;
+  onStatus(fn: (status: LinkStatus) => void): () => boolean;
+  onPen(fn: (samples: PenSample[]) => void): () => boolean;
+  onTouch(fn: (samples: TouchSample[]) => void): () => boolean;
+  onHello(fn: (hello: Hello) => void): () => boolean;
+  connect(): void;
+  disconnect(): void;
+  dispose(): void;
+  setInk(area: InkArea): void;
+  clear(waveform: Waveform): Promise<boolean>;
+  sendImage: (rect: Rect, data: Uint8Array, encoding: Encoding, waveform: Waveform) => Promise<boolean>;
+  sendPage: (zlibGray: Uint8Array, width: number, height: number, waveform: Waveform) => Promise<boolean>;
+  status: SourceAccessor<LinkStatus>;
+  isConnected: () => boolean;
+  hellos: SourceAccessor<number>;
+}, 
+   ssh: SshOptionsFor, 
+   options?: UpdateOptions
+): Promise<Hello>;
+```
+
+Installs the server on the tablet that `link` is connected to, and connects
+again. The screen of the tablet is then blank, as after each connection.
+
+`ssh` is the same as for [spawnSsh](#spawnssh). The path on the tablet is the
+`remoteCommand` of the link.
+
+Resolves when the new server has sent its HELLO. Rejects with the errors of
+[installServer](#installserver), and with a [SetupError](#setuperror) with the code `"start"`
+if the first connection after the installation fails. The link then tries
+again, as after each error, and can still connect. If you call `disconnect()`
+during the update, or the link stops with its component, the promise also
+rejects with `"start"`, and the link stays disconnected.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `link` | \{ `remoteCommand`: `string`; `onStatus`(`fn`: (`status`: [`LinkStatus`](link.md#linkstatus)) => `void`): () => `boolean`; `onPen`(`fn`: (`samples`: [`PenSample`](protocol.md#pensample)[]) => `void`): () => `boolean`; `onTouch`(`fn`: (`samples`: [`TouchSample`](protocol.md#touchsample)[]) => `void`): () => `boolean`; `onHello`(`fn`: (`hello`: [`Hello`](protocol.md#hello)) => `void`): () => `boolean`; `connect`(): `void`; `disconnect`(): `void`; `dispose`(): `void`; `setInk`(`area`: [`InkArea`](link.md#inkarea)): `void`; `clear`(`waveform`: [`Waveform`](protocol.md#waveform-1)): `Promise`\<`boolean`\>; `sendImage`: (`rect`: [`Rect`](protocol.md#rect), `data`: `Uint8Array`, `encoding`: [`Encoding`](protocol.md#encoding-1), `waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\>; `sendPage`: (`zlibGray`: `Uint8Array`, `width`: `number`, `height`: `number`, `waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\>; `status`: `SourceAccessor`\<[`LinkStatus`](link.md#linkstatus)\>; `isConnected`: () => `boolean`; `hellos`: `SourceAccessor`\<`number`\>; \} | - |
+| `link.remoteCommand` | `string` | The path of the launcher on the tablet, from the options. |
+| `link.onStatus` | (`fn`: (`status`: [`LinkStatus`](link.md#linkstatus)) => `void`) => () => `boolean` | Calls `fn` with each new status. |
+| `link.onPen` | (`fn`: (`samples`: [`PenSample`](protocol.md#pensample)[]) => `void`) => () => `boolean` | Calls `fn` with each batch of pen samples. If the link drops or you call `disconnect()` while the pen is on or near the screen, `fn` gets one more sample. That sample has `cancelled` set, and `touching` and `inRange` are `false`. Thus each stroke has an end. |
+| `link.onTouch` | (`fn`: (`samples`: [`TouchSample`](protocol.md#touchsample)[]) => `void`) => () => `boolean` | Calls `fn` with each batch of touch samples. A hand that rests on the screen also gives samples. Use `PalmFilter` to remove them. If the link drops or you call `disconnect()` while a contact is down, the contact gets a last sample with `cancelled` set. The finger did not lift, so this is not a tap. |
+| `link.onHello` | (`fn`: (`hello`: [`Hello`](protocol.md#hello)) => `void`) => () => `boolean` | Calls `fn` after each connection. The screen is then blank, so send the page here. |
+| `link.connect` | () => `void` | Connects. If the link drops, it connects again until you stop it. After `dispose()`, it does nothing. |
+| `link.disconnect` | () => `void` | Tells the server to quit. The tablet's own UI comes back. If `ssh` does not stop, the link kills it. |
+| `link.dispose` | () => `void` | Kills the session immediately. It does not tell the server to quit first. Use it for teardown: the link does not connect again. |
+| `link.setInk` | (`area`: [`InkArea`](link.md#inkarea)) => `void` | Sets where the server draws the ink: on the full screen (`true`, the default), nowhere (`false`), or only in a list of rectangles. With rectangles, the server draws a stroke only if it starts in a rectangle. It draws only the parts that stay in the rectangles. `onPen` always gets all samples. You can call this at any time. The link keeps the setting and sends it to each server. A server with a `proto` before 3 does not know rectangles, and draws on the full screen. |
+| `link.clear` | (`waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | Makes the screen white. Resolves to `true` when the command is sent, because the server does not acknowledge it. Resolves to `false` when there is no link. |
+| `link.sendImage` | (`rect`: [`Rect`](protocol.md#rect), `data`: `Uint8Array`, `encoding`: [`Encoding`](protocol.md#encoding-1), `waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | - |
+| `link.sendPage?` | (`zlibGray`: `Uint8Array`, `width`: `number`, `height`: `number`, `waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | Sends an image to the full screen. `zlibGray` is gray, compressed with zlib. Resolves to the same values as `sendImage`. |
+| `link.status` | `SourceAccessor`\<[`LinkStatus`](link.md#linkstatus)\> | A signal with the current status. |
+| `link.isConnected?` | () => `boolean` | Tells if the state is `connected`. It reads the `status` signal. |
+| `link.hellos` | `SourceAccessor`\<`number`\> | A signal with the number of connections. The mirror uses it to send the page again. |
+| `ssh` | [`SshOptionsFor`](#sshoptionsfor) | - |
+| `options?` | [`UpdateOptions`](#updateoptions) | - |
+
+#### Returns
+
+`Promise`\<[`Hello`](protocol.md#hello)\>
 
 ***
 
@@ -371,6 +466,7 @@ program: use [spawnSsh](#spawnssh) there.
 
 ```ts
 function createTabletLink(options: TabletLinkOptions): {
+  remoteCommand: string;
   onStatus(fn: (status: LinkStatus) => void): () => boolean;
   onPen(fn: (samples: PenSample[]) => void): () => boolean;
   onTouch(fn: (samples: TouchSample[]) => void): () => boolean;
@@ -408,13 +504,14 @@ list`.
 
 | Name | Type | Description |
 | ------ | ------ | ------ |
+| `remoteCommand` | `string` | The path of the launcher on the tablet, from the options. |
 | `onStatus()` | (`fn`: (`status`: [`LinkStatus`](link.md#linkstatus)) => `void`) => () => `boolean` | Calls `fn` with each new status. |
 | `onPen()` | (`fn`: (`samples`: [`PenSample`](protocol.md#pensample)[]) => `void`) => () => `boolean` | Calls `fn` with each batch of pen samples. If the link drops or you call `disconnect()` while the pen is on or near the screen, `fn` gets one more sample. That sample has `cancelled` set, and `touching` and `inRange` are `false`. Thus each stroke has an end. |
 | `onTouch()` | (`fn`: (`samples`: [`TouchSample`](protocol.md#touchsample)[]) => `void`) => () => `boolean` | Calls `fn` with each batch of touch samples. A hand that rests on the screen also gives samples. Use `PalmFilter` to remove them. If the link drops or you call `disconnect()` while a contact is down, the contact gets a last sample with `cancelled` set. The finger did not lift, so this is not a tap. |
 | `onHello()` | (`fn`: (`hello`: [`Hello`](protocol.md#hello)) => `void`) => () => `boolean` | Calls `fn` after each connection. The screen is then blank, so send the page here. |
-| `connect()` | () => `void` | Connects. If the link drops, it connects again until you stop it. |
+| `connect()` | () => `void` | Connects. If the link drops, it connects again until you stop it. After `dispose()`, it does nothing. |
 | `disconnect()` | () => `void` | Tells the server to quit. The tablet's own UI comes back. If `ssh` does not stop, the link kills it. |
-| `dispose()` | () => `void` | Kills the session immediately. It does not tell the server to quit first. Use it for teardown. |
+| `dispose()` | () => `void` | Kills the session immediately. It does not tell the server to quit first. Use it for teardown: the link does not connect again. |
 | `setInk()` | (`area`: [`InkArea`](link.md#inkarea)) => `void` | Sets where the server draws the ink: on the full screen (`true`, the default), nowhere (`false`), or only in a list of rectangles. With rectangles, the server draws a stroke only if it starts in a rectangle. It draws only the parts that stay in the rectangles. `onPen` always gets all samples. You can call this at any time. The link keeps the setting and sends it to each server. A server with a `proto` before 3 does not know rectangles, and draws on the full screen. |
 | `clear()` | (`waveform?`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | Makes the screen white. Resolves to `true` when the command is sent, because the server does not acknowledge it. Resolves to `false` when there is no link. |
 | `sendImage()` | (`rect`: [`Rect`](protocol.md#rect), `data`: `Uint8Array`, `encoding`: [`Encoding`](protocol.md#encoding-1), `waveform`: [`Waveform`](protocol.md#waveform-1)) => `Promise`\<`boolean`\> | Sends an image to `rect`. Only that rectangle changes. `data` is 8-bit gray, one byte for each pixel: 0 is black, 255 is white. `encoding` tells how `data` is compressed. Resolves to `true` when the tablet has drawn the image. Resolves to `false` when there is no link or when the link drops first. In that case, send the area again later. The tablet can have drawn the image also when the result is `false`, because the answer can get lost. The promise never rejects. |
@@ -453,6 +550,55 @@ When it changes, call `requestPush` with the area that changed.
 | `requestPush()` | (`area`: [`Rect`](protocol.md#rect) \| `"all"` \| `null`) => `void` | Sends an area to the tablet: a rectangle in the viewer's pixels, or "all". If the link drops, the mirror keeps the area for the next push. Areas that wait go to the tablet one by one. The mirror joins areas that are near each other. With the option `ink`, an area where a stroke is in progress waits until the pen lifts. When the orientation or the region changes, push "all" again. |
 | `idle()` | () => `Promise`\<`boolean`\> | Waits until no push is in progress. Use it to draw after the mirror. Resolves to `true` when the tablet has drawn all that you asked for. Resolves to `false` when an area still waits, for example for the link or for the pen to lift. Also resolves to `false` when the orientation or the region changed before the tablet drew an area. In that case, push "all". |
 | `Capture()` | (`props`: \{ `children`: `Element`; \}) => `Element` | The component that contains the page. Mount it one time, below a parent with layout such as `<view>`. Areas without content are white. |
+
+***
+
+### pairTablet()
+
+```ts
+function pairTablet(options: PairOptions): Promise<Pairing>;
+```
+
+Logs in on the tablet with its password, and adds a key of the app to it. The
+tablet must be on the USB cable. The app does not need the password again.
+
+Store the result, and give it to [loginOptions](#loginoptions). Rejects with an
+`SshError` of `flux:ssh`: the code is `"auth"` for a password that is not
+correct, and `"unreachable"` or `"timeout"` for a tablet that does not
+answer. Rejects with a [SetupError](#setuperror) if the tablet does not take the
+key.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | [`PairOptions`](#pairoptions) |
+
+#### Returns
+
+`Promise`\<[`Pairing`](#pairing)\>
+
+***
+
+### loginOptions()
+
+```ts
+function loginOptions(pairing: Pairing): SshOptions;
+```
+
+Gives the options for [spawnSsh](#spawnssh), [installServer](#installserver),
+[updateServer](#updateserver) and [findWifi](#findwifi). They are the same by USB and by
+WiFi.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `pairing` | [`Pairing`](#pairing) |
+
+#### Returns
+
+[`SshOptions`](#sshoptions)
 
 ***
 
@@ -558,6 +704,110 @@ If you call the result yourself, read `stdout` and `stderr` to the end.
 
 [`Spawn`](link.md#spawn)
 
+***
+
+### findWifi()
+
+```ts
+function findWifi(ssh: SshOptionsFor, __namedParameters?: WifiOptions): Promise<Wifi>;
+```
+
+Asks the tablet on the USB cable for its WiFi address, and logs in at that
+address as a test. `ssh` is the same as for [spawnSsh](#spawnssh).
+
+To connect by WiFi, add `root@<address>` to the `hosts` of the link. The
+router can give the tablet a different address later: call this function
+again when the link is connected by USB.
+
+Rejects with an `SshError` of `flux:ssh` if the tablet does not answer by
+USB. An app that cannot use WiFi is not an error: the result gives the
+reason.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `ssh` | [`SshOptionsFor`](#sshoptionsfor) |
+| `__namedParameters?` | [`WifiOptions`](#wifioptions) |
+
+#### Returns
+
+`Promise`\<[`Wifi`](#wifi)\>
+
+## Classes
+
+### SetupError
+
+What goes wrong on the tablet during the setup or an update. The errors of
+the connection and the login are an `SshError` of `flux:ssh`.
+
+| `code` | Meaning |
+|---|---|
+| `"pair"` | The tablet did not take the key of the app. |
+| `"copy"` | The tablet did not take the files of the server, for example because its storage is full. It keeps the server that it had. |
+| `"start"` | The new server is on the tablet, but the link did not connect to it. |
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+
+```ts
+new SetupError(code: "start" | "pair" | "copy", message: string): SetupError;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `code` | `"start"` \| `"pair"` \| `"copy"` |
+| `message` | `string` |
+
+###### Returns
+
+[`SetupError`](#setuperror)
+
+###### Overrides
+
+`Error.constructor`
+
+#### Methods
+
+##### isError()
+
+```ts
+static isError(error: unknown): error is Error;
+```
+
+Indicates whether the argument provided is a built-in Error instance or not.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `error` | `unknown` |
+
+###### Returns
+
+`error is Error`
+
+###### Inherited from
+
+`Error.isError`
+
+#### Properties
+
+| Property | Modifier | Type | Inherited from |
+| ------ | ------ | ------ | ------ |
+| <a id="property-code"></a> `code` | `readonly` | `"start"` \| `"pair"` \| `"copy"` | - |
+| <a id="property-cause"></a> `cause?` | `public` | `unknown` | `Error.cause` |
+| <a id="property-name"></a> `name` | `public` | `string` | `Error.name` |
+| <a id="property-message"></a> `message` | `public` | `string` | `Error.message` |
+| <a id="property-stack"></a> `stack?` | `public` | `string` | `Error.stack` |
+
 ## Variables
 
 ### SERVER\_VERSION
@@ -566,8 +816,9 @@ If you call the result yourself, read `stdout` and `stderr` to the end.
 const SERVER_VERSION: string = version;
 ```
 
-The version of the server that [installServer](#installserver) installs. The tablet
-has a different version if `hello.server` is not the same.
+The version of the server in this package, which [installServer](#installserver)
+installs. To compare it with the server on the tablet, use
+[serverState](#serverstate).
 
 ## References
 
@@ -747,7 +998,6 @@ The input that [createTabletInput](#createtabletinput) makes.
 ```ts
 type InstallOptions = {
   remoteCommand?: string;
-  releaseUrl?: string;
   signal?: AbortSignal;
 };
 ```
@@ -759,8 +1009,17 @@ The options of [installServer](#installserver).
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="property-remotecommand"></a> `remoteCommand?` | `string` | The path of the launcher on the tablet, the same as the `remoteCommand` of the link. It must be an absolute path in a directory, without spaces and quotes. The server goes in the same directory. The default is `REMOTE_RUN` of `remlink/link`. |
-| <a id="property-releaseurl"></a> `releaseUrl?` | `string` | The URL of the directory with `remlink-server` and `run.sh`. The default is the GitHub Release of [SERVER\_VERSION](#server_version). |
-| <a id="property-signal"></a> `signal?` | `AbortSignal` | Stops the installation. The promise then rejects with the reason of the signal. The download has no other time limit. |
+| <a id="property-signal"></a> `signal?` | `AbortSignal` | Stops the installation. The promise then rejects with the reason of the signal. |
+
+***
+
+### UpdateOptions
+
+```ts
+type UpdateOptions = Pick<InstallOptions, "signal">;
+```
+
+The options of [updateServer](#updateserver).
 
 ***
 
@@ -824,7 +1083,7 @@ The options of [createTabletMirror](#createtabletmirror).
 | <a id="property-region"></a> `region?` | [`Rect`](protocol.md#rect) \| (() => [`Rect`](protocol.md#rect)) | The part of the screen that the mirror uses, in the viewer's pixels. The default is the full screen. The mirror does not send pixels outside the region. The page still has the size of the full screen, but only the part in the region is visible. If you give a function, the mirror follows its signals. When the region changes, push `"all"`. |
 | <a id="property-waveform"></a> `waveform?` | [`Waveform`](protocol.md#waveform-1) | How the tablet refreshes a push. The default is `WAVEFORM.AUTO`, in grays. `WAVEFORM.MONO` is fast, but shows only black and white. Use it for a page that has no grays. |
 | <a id="property-pushonhello"></a> `pushOnHello?` | `boolean` | Pushes `"all"` after each connection, and at the mount if the link is already up. The default is `true`. It needs a link with `hellos`. Set it to `false` if your app must draw something else first. |
-| <a id="property-ink"></a> `ink?` | `Pick`\<[`TabletInk`](#tabletink), `"finished"` \| `"strokeArea"`\> | The ink on the page, from `createTabletInput` or `createTabletInk`. An area where a stroke is in progress then waits until the pen lifts, so a push does not remove a part of the stroke. The mirror also pushes the area of a stroke again, if the stroke came during a push. The ink must be in the viewer's pixels. Without this option, your app must do this itself. |
+| <a id="property-ink"></a> `ink?` | `Pick`\<[`TabletInk`](#tabletink), `"finished"` \| `"strokeArea"`\> | The ink on the page, from `createTabletInput` or `createTabletInk`. An area where a stroke is in progress then waits until the pen lifts, so a push does not remove a part of the stroke. The mirror also pushes the area of a stroke again, if the stroke came during a push. The ink must be in the viewer's pixels. Without this option, your app must do this itself. It needs a server with `proto` 4 or later. An older server can send a pen sample too late, and a push can then remove a part of a stroke. |
 | <a id="property-onerror"></a> `onError?` | (`error`: `Error`) => `void` | Gets the error when a push fails, for example because the GPU cannot read the page. The mirror keeps the area for the next push. The default writes the error to the console. A link that drops is not an error. |
 
 ***
@@ -836,6 +1095,65 @@ type TabletMirror = ReturnType<typeof createTabletMirror>;
 ```
 
 The mirror that [createTabletMirror](#createtabletmirror) makes.
+
+***
+
+### Pairing
+
+```ts
+type Pairing = {
+  privateKey: string;
+  hostKey: {
+     type: string;
+     fingerprint: string;
+  };
+};
+```
+
+What an app must store to log in on its tablet. It is plain JSON.
+
+It contains a private key, which gives full access to the tablet. Keep it in
+a file that only the user can read: `write(..., { private: true })` of
+`flux:fs`.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-privatekey"></a> `privateKey` | `string` | The private key of the app. The tablet has the public key. |
+| <a id="property-hostkey"></a> `hostKey` | \{ `type`: `string`; `fingerprint`: `string`; \} | The key of the tablet. The app connects only to a tablet with this key. |
+| `hostKey.type` | `string` | - |
+| `hostKey.fingerprint` | `string` | - |
+
+***
+
+### PairOptions
+
+```ts
+type PairOptions = {
+  password: string;
+  comment?: string;
+  pairing?: Pairing;
+  host?: string;
+  hostKey?: SshOptions["hostKey"];
+  port?: number;
+  signal?: AbortSignal;
+};
+```
+
+The options of [pairTablet](#pairtablet).
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-password"></a> `password` | `string` | The password of the tablet. The tablet shows it in its settings. |
+| <a id="property-comment"></a> `comment?` | `string` | A name for the key, for example the name of the app: one line of text. It goes in the list of keys on the tablet. |
+| <a id="property-pairing"></a> `pairing?` | [`Pairing`](#pairing) | The pairing that the app has already. The tablet then gets the same key again, so it has no old keys of the app. The key of the tablet can be different: a tablet has a new one after a factory reset. |
+| <a id="property-host"></a> `host?` | `string` | The tablet, as `user@address`. The default is `USB_HOST`. With a different host, you must also give `hostKey`. |
+| <a id="property-hostkey-1"></a> `hostKey?` | [`SshOptions`](#sshoptions)\[`"hostKey"`\] | The check of the tablet's key, before the password goes to the tablet. For `USB_HOST`, the default accepts each key. Without the USB cable, a different device on the network can have that address, and it then gets the password. Thus tell the user to connect the cable first. On a network, a different device can answer: show the fingerprint to the user, and return `true` if the user accepts it. |
+| <a id="property-port"></a> `port?` | `number` | The SSH port. The default is 22. |
+| <a id="property-signal-1"></a> `signal?` | `AbortSignal` | Stops the pairing. The promise then rejects with the reason of the signal. |
 
 ***
 
@@ -880,8 +1198,8 @@ The options of [spawnSsh](#spawnssh).
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="property-auth"></a> `auth` | `Auth` \| `Auth`[] | How the app logs in: usually `{ privateKey }`, with the text of the key. |
-| <a id="property-hostkey"></a> `hostKey` | \| `HostKeyPin` \| `HostKeyPin`[] \| ((`key`: `HostKey`) => `boolean` \| `Promise`\<`boolean`\>) | The host key of the tablet, as `session.hostKey` of `flux:ssh` gives it. A function gets the key and returns `true` to accept it. The link calls the function at each connection, so use it only for a check that needs no user. |
-| <a id="property-port"></a> `port?` | `number` | The SSH port. The default is 22. |
+| <a id="property-hostkey-2"></a> `hostKey` | \| `HostKeyPin` \| `HostKeyPin`[] \| ((`key`: `HostKey`) => `boolean` \| `Promise`\<`boolean`\>) | The host key of the tablet, as `session.hostKey` of `flux:ssh` gives it. A function gets the key and returns `true` to accept it. The link calls the function at each connection, so use it only for a check that needs no user. |
+| <a id="property-port-1"></a> `port?` | `number` | The SSH port. The default is 22. |
 | <a id="property-timeoutms"></a> `timeoutMs?` | `number` | The time for the connection and the login, in ms. The default is 5000. |
 | <a id="property-algorithms"></a> `algorithms?` | `Partial`\<`AlgorithmLists`\> | The algorithms to offer. The default is `defaultAlgorithms` of `flux:ssh`. |
 
@@ -898,3 +1216,49 @@ type SshOptionsFor =
 The options for a host, or a function that gives them, for example from
 files. The link calls the function at each connection, so do not wait for
 the user in it.
+
+***
+
+### Wifi
+
+```ts
+type Wifi = 
+  | {
+  address: string;
+}
+  | {
+  address: null;
+  reason: "no-wifi" | "unreachable" | "not-allowed";
+};
+```
+
+The result of [findWifi](#findwifi): the address of the tablet, or why the app
+cannot use WiFi.
+
+| `reason` | Meaning |
+|---|---|
+| `"no-wifi"` | The tablet is not connected to WiFi. |
+| `"unreachable"` | The app cannot log in at the address. The two devices can be on different networks, or the network keeps its devices apart. The tablet can also refuse SSH over WiFi: use `turnOn`. |
+| `"not-allowed"` | The tablet did not turn on SSH over WiFi. |
+
+***
+
+### WifiOptions
+
+```ts
+type WifiOptions = {
+  turnOn?: boolean;
+  host?: string;
+  signal?: AbortSignal;
+};
+```
+
+The options of [findWifi](#findwifi).
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-turnon"></a> `turnOn?` | `boolean` | Turns on SSH over WiFi on the tablet first. The default is `false`. Newer versions of the tablet's software refuse SSH over WiFi until it is on. It stays on, so do this only if the user agrees. |
+| <a id="property-host-1"></a> `host?` | `string` | Where to ask the tablet for its address. The default is `USB_HOST`. |
+| <a id="property-signal-2"></a> `signal?` | `AbortSignal` | Stops the search. The promise then rejects with the reason of the signal. |
