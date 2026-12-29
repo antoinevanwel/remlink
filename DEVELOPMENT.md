@@ -76,6 +76,10 @@ bun run docs:api        # write docs/api/ again
   parameter properties. `bun run check` finds them.
 - `device/deploy.sh` and `src/solidrt/install.ts` install the server in the same
   way. Change them together.
+- Import a file with `with { type: "binary" }` only in a `.tsx` module. In a `.ts`
+  module of a package, the bundler of SolidRT gives a path and no bytes.
+  `test/app-package.test.ts` installs the server from an app that has the package,
+  and finds this mistake.
 - `tests/ssh.test.tsx` and `tests/setup.test.tsx` need `sshd` (OpenSSH) on the
   computer. Each test starts its own server on a free local port.
 - Apps with different versions of remlink use the same tablet. Do not change the

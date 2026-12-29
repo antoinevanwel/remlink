@@ -1,14 +1,11 @@
 // Installs the server on the tablet from the app itself: what
 // device/deploy.sh does, for a phone or a computer without a shell. Keep the
-// two the same. The server and its launcher are in the package, and SolidRT's
-// bundler puts them in the app.
-
-/// <reference path="./server-files.d.ts" />
+// two the same. The server and its launcher are in the package
+// (server-files.tsx).
 
 import type { Session } from "flux:ssh"
-import serverFile from "../../device/bin/remlink-server" with { type: "binary" }
-import launcherFile from "../../device/run.sh" with { type: "binary" }
 import { REMOTE_RUN } from "../link.ts"
+import { SERVER_FILES } from "./server-files.tsx"
 import { SetupError } from "./setup-error.ts"
 import { openSession, type SshOptionsFor } from "./ssh.ts"
 
@@ -59,7 +56,7 @@ async function run(session: Session, line: string, stdin?: Uint8Array) {
  * it. A session that runs continues.
  */
 export async function installServer(host: string, ssh: SshOptionsFor, options: InstallOptions = {}): Promise<void> {
-  return installFiles(host, ssh, { server: serverFile, launcher: launcherFile }, options)
+  return installFiles(host, ssh, SERVER_FILES, options)
 }
 
 /** Puts `files` on the tablet: {@link installServer}, and its tests. */
@@ -70,6 +67,11 @@ export async function installFiles(
   { remoteCommand = REMOTE_RUN, signal }: InstallOptions = {},
 ): Promise<void> {
   if (!PLAIN_PATH.test(remoteCommand)) throw new TypeError(`remoteCommand must be a plain absolute path: ${remoteCommand}`)
+  // A launcher that is wrong on the tablet is not a missing one: the link would
+  // not install it again.
+  for (let bytes of [files.server, files.launcher]) {
+    if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error("the app does not contain the files of the remlink server: its bundler did not embed them")
+  }
   let session = await openSession(host, ssh, signal)
   let abort = () => session.close()
   signal?.addEventListener("abort", abort)

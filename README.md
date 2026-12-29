@@ -45,7 +45,7 @@ bundler, or a loader such as `tsx`.
 1. Install the package:
 
    ```sh
-   bun add https://github.com/antoinevanwel/remlink/releases/download/v0.10.0/remlink-0.10.0.tgz
+   bun add https://github.com/antoinevanwel/remlink/releases/download/v0.10.1/remlink-0.10.1.tgz
    ```
 
    Do not install a git tag (`github:antoinevanwel/remlink#...`). The server is

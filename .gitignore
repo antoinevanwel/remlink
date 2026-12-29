@@ -1,4 +1,5 @@
 node_modules/
 .readme-check-*/
+.package-check-*/
 *.tgz
 .solidrt-data/

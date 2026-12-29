@@ -246,6 +246,13 @@ sshTest("an installation that stops halfway keeps the old server", async ({ host
   expect(await file(path("run.sh")).text()).toBe(LAUNCHER)
 })
 
+test("an app whose bundler did not embed the files installs nothing", async () => {
+  for (let server of ["./remlink-server-tegyhhz6.", new Uint8Array()] as Uint8Array[]) {
+    let error = await rejection(installFiles("nowhere", () => { throw new Error("no login") }, { server, launcher: bytes("run") }))
+    expect(error.message.startsWith("the app does not contain the files")).toBe(true)
+  }
+})
+
 test("installServer refuses a path that the link could not start", async () => {
   for (let remoteCommand of ["run.sh", "/run.sh", "~/remlink/run.sh", "/home/my tablet/run.sh", "/home/$x/run.sh", "/home/root/"]) {
     let error = await rejection(installServer("nowhere", () => { throw new Error("no login") }, { remoteCommand }))
