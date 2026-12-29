@@ -22,6 +22,7 @@ the tablet's own UI comes back.
 - [SolidRT](#solidrt)
 - [API reference](#api-reference)
 - [Server](#server): [deploy](#deploy-the-server),
+  [automatic deploy](#let-the-link-deploy-the-server),
   [sessions](#how-a-session-works), [firmware updates](#after-a-firmware-update)
 - [Development](#development)
 - [License](#license)
@@ -365,8 +366,8 @@ sh node_modules/remlink/device/deploy.sh [host]
 The script copies the server from the package to
 `/home/root/remlink/<version>` on the tablet. Each version of remlink has a
 folder of its own, and an app always uses the server of its own version. Thus run
-the script again after each update of remlink. The link can also do this, with
-its option [`install`](docs/api/link.md#linkoptions).
+the script again after each update of remlink, or let
+[the link do it](#let-the-link-deploy-the-server).
 
 Old versions stay on the tablet. Each one uses approximately 130 KB. To remove
 one, delete its folder.
@@ -391,6 +392,27 @@ Host my-tablet-wifi
 ```
 
 Then add the name to your hosts: `hosts: () => [USB_HOST, "my-tablet-wifi"]`.
+
+### Let the link deploy the server
+
+The link can run the script when the tablet does not have the server of this
+version. Add this function to the options of `createLink` in the
+[quick start](#quick-start), as `install`:
+
+```ts
+async function install(host: string, signal: AbortSignal) {
+  let script = "node_modules/remlink/device/deploy.sh" // from the folder of your project
+  let p = Bun.spawn(["sh", script, host], { stderr: "pipe", signal })
+  let error = await new Response(p.stderr).text()
+  if (await p.exited) throw new Error(error.trim() || "deploy.sh failed")
+}
+```
+
+- The computer must have `sh`, `ssh` and `scp`.
+- The status of the link is `installing` while the script runs. Then the link
+  connects.
+- If the script fails, the status is `error` with the code `"not-installed"`. The
+  link does not run the script again before the next `connect()`.
 
 ### How a session works
 
