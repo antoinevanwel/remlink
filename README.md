@@ -12,6 +12,18 @@ runs on your computer and connects to the server through SSH, by USB or WiFi.
 During a session, the server replaces the tablet's own UI. After the session,
 the tablet's own UI comes back.
 
+> [!WARNING]
+> **Use remlink at your own risk.** remlink is not a product of reMarkable AS,
+> and reMarkable AS does not support it. It runs as `root` on your tablet, and it
+> uses internal parts of the firmware that can change with each update.
+>
+> remlink does not replace the firmware. But an error can restart the tablet,
+> cause data loss, or make the tablet unusable. Before you use remlink, make a
+> backup of your documents, and make sure that you know how to recover the tablet.
+>
+> There is no warranty. The authors are not liable for damage to your tablet or
+> for loss of data. See the [license](LICENSE).
+
 ## Contents
 
 - [Requirements](#requirements)
