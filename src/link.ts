@@ -67,9 +67,13 @@ export type Spawn = (target: SpawnTarget) => ServerProcess
  * `installing` occurs only with the option `install` of the link. The `code`
  * `"not-installed"` tells that a tablet answered, but does not have the server
  * of this version. Other errors have no code.
+ *
+ * In the `idle` state, the link does not connect until you call `connect()`. The
+ * `reason` `"power-button"` tells that the user ended the session with the power
+ * button of the tablet.
  */
 export type LinkStatus =
-  | { state: "idle" }
+  | { state: "idle"; reason?: "power-button" }
   | { state: "connecting"; host: string }
   | { state: "installing"; host: string }
   | { state: "connected"; host: string; hello: Hello }
@@ -223,7 +227,23 @@ export function createLink(options: LinkOptions) {
     }
   }
 
-  /** Runs one SSH session on `host`, to its end. `live` turns false when disconnect() has given the run up. */
+  /**
+   * Gives up the run and its session, whose server quits by itself or is told
+   * to. An `ssh` that does not end with it is killed.
+   */
+  function stop(next: LinkStatus) {
+    wanted = false
+    runId++
+    installation?.abort(new Error("the link was disconnected"))
+    let leaving = session
+    if (leaving) {
+      release(leaving)
+      setTimeout(() => leaving.proc.kill(), BYE_GRACE_MS)
+    }
+    setStatus(next)
+  }
+
+  /** Runs one SSH session on `host`, to its end. `live` turns false when the run is given up. */
   async function attempt(host: string, live: () => boolean): Promise<Attempt> {
     let sshArgs = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=3", host, remoteCommand]
     let proc: ServerProcess
@@ -269,6 +289,10 @@ export function createLink(options: LinkOptions) {
       } else if (f.type === "touch") {
         for (let s of f.samples) s.touching ? mine.contacts.set(s.id, s) : mine.contacts.delete(s.id)
         notify("onTouch", touchListeners, f.samples)
+      } else if (f.type === "power") {
+        // The server is ending the session, as the user asked: connecting
+        // again would take the screen back.
+        stop({ state: "idle", reason: "power-button" })
       }
     }
     let failure: string | undefined // of the stream itself: not the server's frames
@@ -400,9 +424,9 @@ export function createLink(options: LinkOptions) {
     /**
      * Calls `fn` with each batch of pen samples.
      *
-     * If the link drops or you call `disconnect()` while the pen is on or near
-     * the screen, `fn` gets one more sample. That sample has `cancelled` set,
-     * and `touching` and `inRange` are `false`. Thus each stroke has an end.
+     * If the session ends while the pen is on or near the screen, `fn` gets one
+     * more sample. That sample has `cancelled` set, and `touching` and `inRange`
+     * are `false`. Thus each stroke has an end.
      */
     onPen(fn: (samples: PenSample[]) => void) {
       penListeners.add(fn)
@@ -412,9 +436,8 @@ export function createLink(options: LinkOptions) {
      * Calls `fn` with each batch of touch samples. A hand that rests on the
      * screen also gives samples. Use `PalmFilter` to remove them.
      *
-     * If the link drops or you call `disconnect()` while a contact is down,
-     * the contact gets a last sample with `cancelled` set. The finger did not
-     * lift, so this is not a tap.
+     * If the session ends while a contact is down, the contact gets a last
+     * sample with `cancelled` set. The finger did not lift, so this is not a tap.
      */
     onTouch(fn: (samples: TouchSample[]) => void) {
       touchListeners.add(fn)
@@ -426,8 +449,9 @@ export function createLink(options: LinkOptions) {
       return () => helloListeners.delete(fn)
     },
     /**
-     * Connects. If the link drops, it connects again until you stop it. After
-     * `dispose()`, it does nothing.
+     * Connects. If the link drops, it connects again until you stop it, or
+     * until the user presses the power button of the tablet. After `dispose()`,
+     * it does nothing.
      */
     connect() {
       if (wanted || disposed) return
@@ -439,15 +463,9 @@ export function createLink(options: LinkOptions) {
      * not stop, the link kills it.
      */
     disconnect() {
-      wanted = false
-      runId++
-      installation?.abort(new Error("the link was disconnected"))
       let leaving = session
-      if (leaving) release(leaving)
-      setStatus({ state: "idle" })
-      if (!leaving) return
-      leaving.writer.write(encodeBye()).catch(() => {})
-      setTimeout(() => leaving.proc.kill(), BYE_GRACE_MS)
+      stop({ state: "idle" })
+      leaving?.writer.write(encodeBye()).catch(() => {})
     },
     /**
      * Kills the session immediately. It does not tell the server to quit

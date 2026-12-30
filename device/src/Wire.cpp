@@ -124,6 +124,8 @@ void Wire::sendAck(uint32_t seq) {
     queue(proto::kAck, p, false);
 }
 
+void Wire::sendPower() { queue(proto::kPower, {}, false); }
+
 void Wire::queue(uint8_t type, const QByteArray &payload, bool droppable) {
     if (m_closed) return;
     if (droppable && m_outBuf.size() > kMaxOutBuffer) {

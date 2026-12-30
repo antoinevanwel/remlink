@@ -1,4 +1,4 @@
-# remlink wire protocol (version 4)
+# remlink wire protocol (version 5)
 
 This protocol connects an app on the computer to `remlink-server` on the
 tablet. It uses the stdin and stdout of one SSH session:
@@ -27,6 +27,7 @@ These are the frame types:
 | `0x02` | [PEN](#0x02-pen) | server to computer | A batch of pen samples. |
 | `0x03` | [ACK](#0x03-ack) | server to computer | The server processed an image. |
 | `0x04` | [TOUCH](#0x04-touch) | server to computer | A batch of touch samples. |
+| `0x05` | [POWER](#0x05-power) | server to computer | The user pressed the power button. |
 | `0x81` | [IMAGE](#0x81-image) | computer to server | Replace a rectangle of the screen. |
 | `0x82` | [CLEAR](#0x82-clear) | computer to server | Make the screen white. |
 | `0x83` | [SET_INK](#0x83-set_ink) | computer to server | Set where the server draws ink. |
@@ -44,6 +45,7 @@ Different versions can work together.
 | 2 | Added TOUCH. | An older app skips the frames. An older server does not send them. |
 | 3 | Added the rectangles of SET_INK. | An older server ignores the rectangles. It draws ink on the full screen. |
 | 4 | The server sends its pen samples before an ACK. | An older server can send a sample up to 8 ms after the ACK of an image that removed its ink. The app cannot know that the ink is gone. |
+| 5 | Added POWER. | An older app skips the frame. It sees a lost connection and can connect again. An older server ignores the power button. |
 
 ## Server to computer
 
@@ -54,7 +56,7 @@ The server sends this frame one time, at the start.
 | Field | Type | Description |
 |---|---|---|
 | `magic` | 4 bytes | `RMKD` |
-| `proto` | u8 | The protocol version: 4. |
+| `proto` | u8 | The protocol version: 5. |
 | `width` | u16 | The width of the screen in pixels: 1404. |
 | `height` | u16 | The height of the screen in pixels: 1872. |
 | `fw` | u8 length, then bytes | The firmware version, for example `3.29.1.0`. |
@@ -123,10 +125,20 @@ A contact is a series of samples with the same `id`. In the last sample, the
 A hand that rests on the screen is also a contact. The server does not remove
 it. To find the hand, use the `in range` bit of the PEN samples.
 
+### 0x05 POWER
+
+This frame is available from version 5. The frame has no payload.
+
+The user pressed the power button of the tablet and released it, to end the
+session. The server then quits. Do not connect again until the user asks for it.
+
+After the session, the button works as usual: the next press puts the tablet to
+sleep.
+
 ### If the computer does not read
 
 If more than 4 MiB of data waits, the server discards new PEN and TOUCH frames.
-It does not discard ACK frames.
+It does not discard ACK or POWER frames.
 
 ## Computer to server
 
@@ -204,6 +216,7 @@ The server quits in these cases. Each time, `run.sh` brings the tablet's own UI
 back.
 
 - The server gets a BYE.
+- The user presses the power button of the tablet.
 - No PING comes for 10 s.
 - Stdin closes, because the app quit or the link dropped.
 - The server gets a signal to quit. For example, `run.sh` sends one to the server

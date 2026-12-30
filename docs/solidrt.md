@@ -79,6 +79,11 @@ an area still waits. To show errors to the user, use the option `onError`.
 - It is not visible in the window. To show the page there also, render the page
   a second time.
 
+The power button of the tablet ends the session, and the tablet's own UI comes
+back. The status is then `idle`, with the `reason` `"power-button"`. The link does
+not connect again until you call `connect()`. Thus, give your user a button for
+it.
+
 ## Connect without the ssh program
 
 By default, the link starts the `ssh` program of the computer. iOS does not let

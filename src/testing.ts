@@ -25,6 +25,7 @@ import {
   encodeAck,
   encodeHello,
   encodePen,
+  encodePower,
   encodeTouch,
   type Hello,
   type HostFrame,
@@ -37,6 +38,7 @@ export {
   encodeAck,
   encodeHello,
   encodePen,
+  encodePower,
   encodeTouch,
   type HostFrame,
 } from "./protocol.ts"
@@ -114,6 +116,11 @@ export type FakeSession = {
   touch(samples: TouchInput[]): void
   /** Acknowledges an image: the tablet has drawn it. */
   ack(seq: number): void
+  /**
+   * Presses the power button of the tablet: sends POWER and ends the session, as
+   * the server does.
+   */
+  powerButton(): void
   /** Writes bytes to the stdout of the session. */
   send(bytes: Uint8Array): void
   /**
@@ -218,6 +225,10 @@ export function fakeServer(options: FakeServerOptions = {}) {
           ),
         ),
       ack: seq => session.send(encodeAck(seq)),
+      powerButton() {
+        session.send(encodePower())
+        end(0)
+      },
       send(bytes) {
         if (!ended) out.enqueue(bytes)
       },

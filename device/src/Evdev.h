@@ -4,8 +4,8 @@
 // it and the thawed xochitl replays them into whatever document is open. The
 // grab ends when the fd closes, so also when the server dies.
 //
-// On its own an EvdevDevice discards what it reads (the power key).
-// PenReader and TouchReader derive from it to make samples of the events.
+// On its own an EvdevDevice discards what it reads. PenReader and TouchReader
+// derive from it to make samples of the events, PowerKey to see a press.
 #pragma once
 
 #include <QObject>

@@ -209,11 +209,11 @@ A last sample with `cancelled` set is not a lift, so do not use it as a tap.
 You get one in these cases:
 
 - The filter finds that a contact is the hand.
-- The link drops, or you call `disconnect()`, while a contact is down.
-- The link drops, or you call `disconnect()`, while the pen is on or near the
-  screen.
+- The session ends while a contact is down.
+- The session ends while the pen is on or near the screen.
 
-Thus each contact and each stroke has an end, also when the link drops.
+A session ends when the link drops, when you call `disconnect()`, or when the user
+presses the power button. Thus each contact and each stroke has an end.
 
 ### Add buttons
 
@@ -421,6 +421,20 @@ The tablet's own UI is a program with the name `xochitl`. The launcher,
 draws the xochitl screen again. Then `run.sh` lets xochitl continue. The user
 sees no loading screen and does not type the passcode. The comment at the top
 of `device/run.sh` gives the details.
+
+### The power button
+
+The power button of the tablet ends the session, and the tablet's own UI comes
+back. If the user presses the button again, the tablet goes to sleep.
+
+The status of the link is then `idle`, with the `reason` `"power-button"`. The
+link does not connect again until you call `connect()`:
+
+```ts
+link.onStatus(status => {
+  if (status.state === "idle" && status.reason === "power-button") console.log("You ended the session on the tablet.")
+})
+```
 
 ### After a firmware update
 

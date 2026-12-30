@@ -12,9 +12,9 @@
 /**
  * The protocol version of these sources. Version 2 added TOUCH. Version 3
  * added the rectangles of SET_INK. Version 4 sends the pen samples before an
- * ACK.
+ * ACK. Version 5 added POWER.
  */
-export const PROTOCOL_VERSION = 4
+export const PROTOCOL_VERSION = 5
 
 /** The type byte of each frame. */
 export const FRAME = {
@@ -22,6 +22,7 @@ export const FRAME = {
   PEN: 0x02,
   ACK: 0x03,
   TOUCH: 0x04,
+  POWER: 0x05,
   IMAGE: 0x81,
   CLEAR: 0x82,
   SET_INK: 0x83,
@@ -63,7 +64,7 @@ export type Waveform = (typeof WAVEFORM)[keyof typeof WAVEFORM]
 /** A rectangle of the screen, in screen pixels. */
 export type Rect = { x: number; y: number; w: number; h: number }
 
-/** The first frame of a server. Touch input needs `proto` 2 or later. Ink rectangles need `proto` 3 or later. The option `ink` of a mirror needs `proto` 4 or later. */
+/** The first frame of a server. Touch input needs `proto` 2 or later. Ink rectangles need `proto` 3 or later. The option `ink` of a mirror needs `proto` 4 or later. The power button needs `proto` 5 or later. */
 export type Hello = {
   type: "hello"
   /** The protocol version of the server. */
@@ -151,6 +152,7 @@ export type DeviceFrame =
   | { type: "pen"; samples: PenSample[] }
   | { type: "touch"; samples: TouchSample[] }
   | { type: "ack"; seq: number }
+  | { type: "power" }
   | { type: "unknown"; code: number }
 
 /** A frame from the computer to the server, as {@link HostFrameDecoder} reads it. */
@@ -291,6 +293,8 @@ function parseDeviceFrame(type: number, p: Uint8Array): DeviceFrame {
     case FRAME.ACK:
       if (p.length < 4) throw new Error(`remlink: short ACK frame (${p.length} bytes)`)
       return { type: "ack", seq: v.getUint32(0, true) }
+    case FRAME.POWER:
+      return { type: "power" }
     default:
       return { type: "unknown", code: type }
   }
@@ -518,4 +522,9 @@ export function encodeAck(seq: number): Uint8Array {
   let f = frame(FRAME.ACK, 4)
   f.view.setUint32(f.payload, seq, true)
   return f.bytes
+}
+
+/** Makes a POWER frame: the user pressed the power button of the tablet. */
+export function encodePower(): Uint8Array {
+  return frame(FRAME.POWER, 0).bytes
 }

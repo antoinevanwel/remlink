@@ -182,7 +182,7 @@ test client.
 | `REMLINK_PEN_MAP` | `v,1-u` | The pen axes for screen x and y. Use two of `u`, `v`, `1-u`, `1-v`. |
 | `REMLINK_TOUCH_DEVICE` | `/dev/input/event2` | The input device of the touchscreen. If it does not exist, there is no touch input. |
 | `REMLINK_TOUCH_MAP` | `u,1-v` | The touch axes for screen x and y. |
-| `REMLINK_GRAB_DEVICES` | `/dev/input/event0` | Other devices to block during the session. The default is the power key. |
+| `REMLINK_GRAB_DEVICES` | `/dev/input/event0` | The input devices of the power button, with commas between them. A press ends the session. |
 
 `run.sh` sets `REMLINK_FROZEN_XOCHITL` and `REMLINK_RESTORED_MARKER`. Do not set
 them yourself.

@@ -287,6 +287,20 @@ Makes an ACK frame: the server has drawn the IMAGE with this `seq`.
 
 `Uint8Array`
 
+***
+
+### encodePower()
+
+```ts
+function encodePower(): Uint8Array;
+```
+
+Makes a POWER frame: the user pressed the power button of the tablet.
+
+#### Returns
+
+`Uint8Array`
+
 ## Classes
 
 ### FrameDecoder
@@ -393,12 +407,12 @@ Takes the next bytes. Returns the frames that are complete.
 ### PROTOCOL\_VERSION
 
 ```ts
-const PROTOCOL_VERSION: 4 = 4;
+const PROTOCOL_VERSION: 5 = 5;
 ```
 
 The protocol version of these sources. Version 2 added TOUCH. Version 3
 added the rectangles of SET_INK. Version 4 sends the pen samples before an
-ACK.
+ACK. Version 5 added POWER.
 
 ***
 
@@ -410,6 +424,7 @@ const FRAME: {
   PEN: 2;
   ACK: 3;
   TOUCH: 4;
+  POWER: 5;
   IMAGE: 129;
   CLEAR: 130;
   SET_INK: 131;
@@ -428,6 +443,7 @@ The type byte of each frame.
 | <a id="property-pen"></a> `PEN` | `2` | `0x02` |
 | <a id="property-ack"></a> `ACK` | `3` | `0x03` |
 | <a id="property-touch"></a> `TOUCH` | `4` | `0x04` |
+| <a id="property-power"></a> `POWER` | `5` | `0x05` |
 | <a id="property-image"></a> `IMAGE` | `129` | `0x81` |
 | <a id="property-clear"></a> `CLEAR` | `130` | `0x82` |
 | <a id="property-set_ink"></a> `SET_INK` | `131` | `0x83` |
@@ -582,7 +598,7 @@ type Hello = {
 };
 ```
 
-The first frame of a server. Touch input needs `proto` 2 or later. Ink rectangles need `proto` 3 or later. The option `ink` of a mirror needs `proto` 4 or later.
+The first frame of a server. Touch input needs `proto` 2 or later. Ink rectangles need `proto` 3 or later. The option `ink` of a mirror needs `proto` 4 or later. The power button needs `proto` 5 or later.
 
 #### Properties
 
@@ -687,6 +703,9 @@ type DeviceFrame =
   | {
   type: "ack";
   seq: number;
+}
+  | {
+  type: "power";
 }
   | {
   type: "unknown";

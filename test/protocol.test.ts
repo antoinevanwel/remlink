@@ -10,6 +10,7 @@ import {
   encodePen,
   encodePing,
   encodeSetInk,
+  encodePower,
   encodeTouch,
   rgbaToGray,
   rotateGrayCounterClockwise,
@@ -101,6 +102,11 @@ test("the server-side encoders write those same bytes", () => {
   let joined = new Uint8Array(frames.reduce((n, f) => n + f.length, 0))
   frames.reduce((o, f) => (joined.set(f, o), o + f.length), 0)
   expect(Array.from(joined)).toEqual(Array.from(bytes.subarray(0, bytes.length - 8))) // all but the unknown frame
+})
+
+test("POWER is a frame without a payload", () => {
+  expect(Array.from(encodePower())).toEqual([1, 0, 0, 0, 0x05])
+  expect(new FrameDecoder().push(encodePower())).toEqual([{ type: "power" }])
 })
 
 test("the host-frame decoder reads every PC frame back, however it is chunked", () => {

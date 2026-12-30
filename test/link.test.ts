@@ -1,6 +1,6 @@
-import { test, expect, spyOn } from "bun:test"
+import { test, expect, jest, spyOn } from "bun:test"
 import { createLink, REMOTE_RUN, type LinkOptions, type LinkStatus } from "../src/link.ts"
-import { ENCODING, WAVEFORM } from "../src/protocol.ts"
+import { encodePower, ENCODING, WAVEFORM } from "../src/protocol.ts"
 import { fakeServer } from "../src/testing.ts"
 
 const tick = () => new Promise(r => setTimeout(r, 0))
@@ -310,6 +310,62 @@ test("disconnect() ends them too, once", async () => {
   await tick()
   expect(touches.map(s => [s.id, s.touching, s.cancelled])).toEqual([[4, true, undefined], [4, false, true]])
   expect(pens.map(s => [s.touching, s.inRange])).toEqual([[false, true], [false, false]])
+})
+
+test("the power button ends the session with a reason, and the link does not connect again by itself", async () => {
+  jest.useFakeTimers()
+  try {
+    let tablet = fakeServer({ ackImages: false })
+    let link = createLink({ hosts: () => ["usb", "wifi"], spawn: tablet.spawn, log: () => {} })
+    let states: LinkStatus[] = []
+    link.onStatus(s => states.push(s))
+    let pens: { touching: boolean; cancelled?: true }[] = []
+    link.onPen(samples => pens.push(...samples))
+    let settle = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve()
+    }
+    link.connect()
+    let session = await tablet.waitForSession()
+    session.pen([{ x: 1, y: 1, touching: true }])
+    await settle()
+    let sent = link.sendPage(new Uint8Array([1]), 1404, 1872)
+    session.powerButton()
+    expect(await sent).toBe(false)
+    await settle()
+    expect(states.map(s => s.state)).toEqual(["connecting", "connected", "idle"])
+    expect(link.status()).toEqual({ state: "idle", reason: "power-button" })
+    expect(pens.map(s => [s.touching, s.cancelled])).toEqual([[true, undefined], [false, true]])
+    jest.advanceTimersByTime(60_000)
+    await settle()
+    expect(tablet.sessions.length).toBe(1)
+    expect(link.status()).toEqual({ state: "idle", reason: "power-button" })
+
+    link.connect() // the user asks for it
+    await settle()
+    expect(tablet.sessions.length).toBe(2)
+    expect(link.isConnected()).toBe(true)
+    link.disconnect()
+    expect(link.status()).toEqual({ state: "idle" })
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test("an ssh that does not end after the power button is killed", async () => {
+  jest.useFakeTimers()
+  try {
+    let tablet = fakeServer()
+    let link = createLink({ hosts: () => ["tablet"], spawn: tablet.spawn, log: () => {} })
+    link.connect()
+    let session = await tablet.waitForSession()
+    session.send(encodePower()) // and the session stays
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    expect([link.status(), session.ended]).toEqual([{ state: "idle", reason: "power-button" }, false])
+    jest.advanceTimersByTime(2000)
+    expect(session.ended).toBe(true)
+  } finally {
+    jest.useRealTimers()
+  }
 })
 
 test("a listener that throws is reported, and stops neither the other listeners nor the link", async () => {

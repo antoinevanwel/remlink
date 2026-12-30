@@ -156,6 +156,8 @@ let helloSeen = Promise.withResolvers<void>()
         for (let s of f.samples) onPen(s)
       } else if (f.type === "touch") {
         for (let s of f.samples) onTouch(s)
+      } else if (f.type === "power") {
+        console.log("< POWER (the power button)")
       } else if (f.type === "ack") {
         let t0 = sentAt.get(f.seq)
         console.log(`< ACK #${f.seq}${t0 ? ` after ${Math.round(performance.now() - t0)} ms` : ""}`)

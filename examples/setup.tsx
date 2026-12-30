@@ -59,7 +59,7 @@ function statusText(s: LinkStatus): string {
   if (s.state === "connected") return s.host === USB_HOST ? "Connected by USB." : "Connected by WiFi."
   if (s.state === "connecting") return "Connecting…"
   if (s.state === "installing") return "Copying the files of this app to the tablet…"
-  if (s.state === "idle") return "Not connected."
+  if (s.state === "idle") return s.reason === "power-button" ? "You ended the session on the tablet." : "Not connected."
   if (s.code === "not-installed") return "The app could not copy its files to the tablet. Is the storage of the tablet full?"
   return s.message
 }
@@ -156,6 +156,9 @@ function App() {
       </Show>
       <Show when={screen() === "ready"}>
         <Text>{statusText(tablet.status())}</Text>
+        <Show when={tablet.status().state === "idle"}>
+          <Button onPress={tablet.connect}>Connect</Button>
+        </Show>
         <Button variant="secondary" onPress={setUpAgain} disabled={step() !== null}>
           Set up again
         </Button>

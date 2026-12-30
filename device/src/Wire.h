@@ -27,6 +27,7 @@ public:
     void sendPen(const QVector<PenSample> &samples);
     void sendTouch(const QVector<TouchSample> &samples);
     void sendAck(uint32_t seq);
+    void sendPower();
 
 signals:
     // `gray` holds w*h bytes of 8-bit gray for `rect` (already decoded). An

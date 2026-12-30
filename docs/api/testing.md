@@ -64,6 +64,12 @@ Re-exports [encodePen](protocol.md#encodepen)
 
 ***
 
+### encodePower
+
+Re-exports [encodePower](protocol.md#encodepower)
+
+***
+
 ### encodeTouch
 
 Re-exports [encodeTouch](protocol.md#encodetouch)
@@ -140,6 +146,7 @@ type FakeSession = {
   pen(samples: Partial<Omit<PenSample, "cancelled">>[]): void;
   touch(samples: Partial<Omit<TouchSample, "cancelled">>[]): void;
   ack(seq: number): void;
+  powerButton(): void;
   send(bytes: Uint8Array): void;
   log(text: string): void;
   exit(code?: number | null): void;
@@ -219,6 +226,19 @@ Acknowledges an image: the tablet has drawn it.
 | Parameter | Type |
 | ------ | ------ |
 | `seq` | `number` |
+
+###### Returns
+
+`void`
+
+##### powerButton()
+
+```ts
+powerButton(): void;
+```
+
+Presses the power button of the tablet: sends POWER and ends the session, as
+the server does.
 
 ###### Returns
 

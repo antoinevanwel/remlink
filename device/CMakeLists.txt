@@ -15,6 +15,7 @@ qt_add_executable(remlink-server
     src/FrameWatch.cpp
     src/InkCanvas.cpp
     src/PenReader.cpp
+    src/PowerKey.cpp
     src/TouchReader.cpp
     src/Wire.cpp
     src/XochitlScreen.cpp

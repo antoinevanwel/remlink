@@ -6,7 +6,7 @@
 
 namespace proto {
 
-constexpr uint8_t kVersion = 4;  // 2 added TOUCH, 3 the rectangles of SET_INK, 4 the pen samples ahead of an ACK
+constexpr uint8_t kVersion = 5;  // 2 added TOUCH, 3 the rectangles of SET_INK, 4 the pen samples ahead of an ACK, 5 POWER
 constexpr uint32_t kMaxFrame = 16u << 20;  // 16 MiB, bytes after the length field
 
 // Device -> PC
@@ -14,6 +14,7 @@ constexpr uint8_t kHello = 0x01;
 constexpr uint8_t kPen = 0x02;
 constexpr uint8_t kAck = 0x03;
 constexpr uint8_t kTouch = 0x04;
+constexpr uint8_t kPower = 0x05;
 
 // PC -> device
 constexpr uint8_t kImage = 0x81;

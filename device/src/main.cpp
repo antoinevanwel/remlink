@@ -7,6 +7,7 @@
 #include "FrameWatch.h"
 #include "InkCanvas.h"
 #include "PenReader.h"
+#include "PowerKey.h"
 #include "TouchReader.h"
 #include "Wire.h"
 #include "XochitlScreen.h"
@@ -134,11 +135,6 @@ int main(int argc, char *argv[]) {
     TouchReader touch(qEnvironmentVariable("REMLINK_TOUCH_DEVICE", "/dev/input/event2"), screen,
                       qEnvironmentVariable("REMLINK_TOUCH_MAP", "u,1-v"));
     if (!touch.isOpen()) qWarning() << "remlink-server: no touchscreen, going on without touch";
-    // Devices the server has no use for (the power key), taken all the same
-    // so the thawed xochitl does not replay them.
-    for (const QString &device : qEnvironmentVariable("REMLINK_GRAB_DEVICES", "/dev/input/event0").split(',', Qt::SkipEmptyParts))
-        new EvdevDevice(device.trimmed(), &app);
-
     Batch<PenSample> penBatch([&](const QVector<PenSample> &samples) { wire.sendPen(samples); });
     QObject::connect(&pen, &PenReader::sample, [&](const PenSample &s) {
         // Pen mode only where the stroke is drawn: elsewhere (a tap on a
@@ -212,6 +208,15 @@ int main(int argc, char *argv[]) {
     };
     QObject::connect(&wire, &Wire::bye, [&] { finish("BYE"); });
     QObject::connect(&wire, &Wire::closed, [&] { finish("link closed"); });
+
+    // The power button ends the session. The PC is told, or it would take the
+    // dropped link for an accident and connect again.
+    for (const QString &device : qEnvironmentVariable("REMLINK_GRAB_DEVICES", "/dev/input/event0").split(',', Qt::SkipEmptyParts))
+        QObject::connect(new PowerKey(device.trimmed(), &app), &PowerKey::pressed, [&] {
+            if (finishing) return;
+            wire.sendPower();
+            finish("power button");
+        });
 
     // Heartbeat: a link that dies without closing (WiFi gone, PC asleep)
     // never gives us EOF on stdin. Once the PC has sent a PING, a silence of

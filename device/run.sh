@@ -1,8 +1,8 @@
 #!/bin/sh
 # Runs remlink-server in place of the stock UI (xochitl) and always brings
-# xochitl back, however the server ends: BYE, the SSH link dropping (stdin EOF
-# or the server's heartbeat timeout), a crash, or a signal. stdin/stdout are
-# the protocol; stderr is the log.
+# xochitl back, however the server ends: BYE, the power button, the SSH link
+# dropping (stdin EOF or the server's heartbeat timeout), a crash, or a signal.
+# stdin/stdout are the protocol; stderr is the log.
 #
 # xochitl is frozen (cgroup freezer, `systemctl freeze`), not stopped: a
 # stopped xochitl comes back through a cold start ("loading", then the
