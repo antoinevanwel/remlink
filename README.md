@@ -1,7 +1,7 @@
 # remlink
 
-[![tests](https://github.com/antoinevanwel/remlink/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/antoinevanwel/remlink/actions/workflows/tests.yml)
 [![Made for SolidRT](https://solidrt.com/badge/made-for-solidrt.svg)](https://solidrt.com)
+[![tests](https://github.com/antoinevanwel/remlink/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/antoinevanwel/remlink/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Use a reMarkable 2 as a pen tablet and a second screen for your app.
