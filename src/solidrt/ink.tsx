@@ -47,6 +47,8 @@ export function createTabletInk() {
   let undone: Stroke[] = []
   // The stroke in progress; null while the pen is up.
   let current: Stroke | null = null
+  // The value of the signal `live`, which itself has it only after a flush.
+  let liveChunk: Chunk | null = null
   let touched: Rect | null = null
   // The box of the last sample while the pen is down: the server's next
   // segment starts there, also after a clear.
@@ -76,7 +78,8 @@ export function createTabletInk() {
         current.chunks.push(...update.finished)
         changed = true
       }
-      setLive(update.live)
+      liveChunk = update.live
+      setLive(liveChunk)
       setHover(update.hover)
     }
     for (let [i, s] of samples.entries()) {
@@ -103,23 +106,48 @@ export function createTabletInk() {
     setStrokeArea(current?.area ?? null)
   }
 
+  /** Makes the test for the strokes that `clear(which)` removes. */
+  function selector(which: Rect | Rect[] | ((chunks: Chunk[]) => boolean)): (s: Stroke) => boolean {
+    if (typeof which !== "function") {
+      let rects = [which].flat()
+      return s => rects.some(r => inRect(r, s.x, s.y))
+    }
+    return s => {
+      let chunks = s === current && liveChunk ? [...s.chunks, liveChunk] : [...s.chunks]
+      // Without chunks after a clear, until the pen's next sample.
+      return chunks.length > 0 && which(chunks)
+    }
+  }
+
   /**
-   * Removes all strokes. If you give `area`, removes only the strokes that
-   * start in it, also their parts outside it. The other strokes keep their undo
-   * and redo.
+   * Removes all strokes, or only the strokes that `which` selects. The other
+   * strokes keep their undo and redo.
+   *
+   * If `which` is a rectangle or a list of rectangles, removes the strokes that
+   * start in it, also their parts outside it. If `which` is a function, removes
+   * the strokes for which it returns `true`. Use a function if your page moves
+   * the ink, for example when it scrolls.
+   *
+   * The function gets the chunks of one stroke, in drawing order. They are the
+   * same objects as in `finished`. It also gets the strokes that `undo()`
+   * removed, which are not in `finished`. For the stroke in progress, the last
+   * chunk is the chunk in progress, which is not in `finished`. `clear()` calls
+   * the function one time for each stroke that has chunks, before it removes a
+   * stroke. Thus, if the function throws an error, nothing changes.
    *
    * Returns the area that the server's ink of the removed strokes can have
-   * changed, for `requestPush`. It can be larger than `area`. Returns `null`
-   * when there is no such area. A removed stroke that is in progress continues
-   * from its next sample. You cannot undo a clear: the removed strokes are not
-   * in `undo()` and `redo()`.
+   * changed, for `requestPush`. It can be larger than the rectangles. Returns
+   * `null` when there is no such area. A removed stroke that is in progress
+   * continues from its next sample. You cannot undo a clear: the removed strokes
+   * are not in `undo()` and `redo()`.
    */
-  function clear(area?: Rect | Rect[]): Rect | null {
-    let rects = area && [area].flat()
-    let removes = (s: Stroke) => !rects || rects.some(r => inRect(r, s.x, s.y))
-    let keeps = (s: Stroke) => !removes(s)
+  function clear(which?: Rect | Rect[] | ((chunks: Chunk[]) => boolean)): Rect | null {
     let all = [...strokes, ...undone, ...(current ? [current] : [])]
-    let cleared = rects ? areaOf(all.filter(removes)) : touched
+    // Selected before anything changes, and once: the function is the app's.
+    let removed = new Set(which ? all.filter(selector(which)) : all)
+    let removes = (s: Stroke) => removed.has(s)
+    let keeps = (s: Stroke) => !removed.has(s)
+    let cleared = which ? areaOf(all.filter(removes)) : touched
     touched = areaOf(all.filter(keeps))
     strokes = strokes.filter(keeps)
     undone = undone.filter(keeps)
@@ -128,6 +156,7 @@ export function createTabletInk() {
       // which the next sample adds to its area.
       current = { ...current, chunks: [], area: null }
       builder.reset()
+      liveChunk = null
       setLive(null)
     }
     show()

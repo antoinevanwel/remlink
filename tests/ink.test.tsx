@@ -3,7 +3,7 @@ import { penToViewer, rectToTablet, viewerSize, type Orientation } from "../src/
 import { WAVEFORM, type PenSample, type Rect } from "../src/protocol.ts"
 import { clip } from "../src/rect.ts"
 import { createTabletInk, createTabletLink, createTabletMirror, Strokes, type TabletInk, type TabletLink, type TabletMirror } from "../src/solidrt/index.ts"
-import { inkBox } from "../src/strokes.ts"
+import { inkBox, type Chunk } from "../src/strokes.ts"
 import { fakeServer, type FakeServerOptions } from "../src/testing.ts"
 import { grayAt, images, inflate } from "./frames.ts"
 
@@ -267,6 +267,73 @@ test("an area cleared mid-stroke clears a stroke that started in it, and the res
   expect(ink.clear(BOTTOM)).toEqual({ x: 488, y: 538, w: 24, h: 174 })
   await app.settle()
   expect(ink.finished().map(c => c.points)).toEqual([[200, 300, 400, 300]])
+})
+
+test("clear with a function removes the strokes that it selects, also the undone ones", async app => {
+  let { ink, draw } = await setup(app)
+  // Two strokes from one point: no area can tell them apart.
+  await draw([[200, 300], [400, 300]])
+  await draw([[200, 300], [200, 500]])
+  await draw([[600, 300], [800, 300]])
+  let [first, second, third] = ink.finished()
+  ink.undo()
+  await app.settle()
+  let given: Chunk[][] = []
+  let area = ink.clear(chunks => {
+    given.push(chunks)
+    return chunks.includes(second) || chunks.includes(third)
+  })
+  // Each stroke once, with the objects of `finished`.
+  expect(given.length).toBe(3)
+  expect([first, second, third].every((chunk, i) => given[i].length === 1 && given[i][0] === chunk)).toBe(true)
+  expect(area).toEqual({ x: 188, y: 288, w: 624, h: 224 })
+  await app.settle()
+  expect(ink.finished()).toEqual([first])
+  expect([ink.canUndo(), ink.canRedo(), ink.redo()]).toEqual([true, false, null])
+  expect(ink.clear(() => false)).toBe(null)
+  expect(ink.clear()).toEqual({ x: 188, y: 288, w: 224, h: 24 })
+})
+
+test("clear with a function gets all chunks of a stroke, and an error in it changes nothing", async app => {
+  let { fake, ink, draw } = await setup(app)
+  let at = (x: number, pressure: number, touching = true) => ({ x, y: 300, touching, inRange: true, pressure })
+  fake.pen([at(200, 0.1), at(300, 0.1), at(400, 1), at(500, 1), at(500, 0, false)])
+  await app.settle()
+  let all = ink.finished()
+  expect(all.length).toBe(2)
+  await draw([[200, 700], [400, 700]])
+  await draw([[200, 900], [400, 900]])
+  ink.undo()
+  // The error comes at the undone stroke, after the others are selected.
+  expect(() => ink.clear(chunks => {
+    if (chunks[0].points[1] === 900) throw new Error("no")
+    return true
+  })).toThrow("no")
+  // The list is the function's own: a change to it does not change the stroke.
+  expect(ink.clear(chunks => (chunks.length = 0, false))).toBe(null)
+  await app.settle()
+  expect(ink.finished().length).toBe(3)
+  expect(ink.canRedo()).toBe(true)
+  ink.clear(chunks => chunks.includes(all[1])) // the second chunk takes the whole stroke
+  await app.settle()
+  expect(ink.finished().map(c => c.points)).toEqual([[200, 700, 400, 700]])
+})
+
+test("clear with a function gets the chunk in progress, and nothing of a stroke that is already cleared", async app => {
+  let { ink, draw } = await setup(app)
+  let given: number[][][] = []
+  let clear = (result: boolean) => ink.clear(chunks => (given.push(chunks.map(c => c.points)), result))
+  await draw([[500, 300], [500, 500]], {}, false)
+  expect(clear(false)).toBe(null)
+  await app.settle()
+  expect(ink.live()?.points).toEqual([500, 300, 500, 500])
+  expect(clear(true)).toEqual({ x: 488, y: 288, w: 24, h: 224 })
+  expect(given).toEqual([[[500, 300, 500, 500]], [[500, 300, 500, 500]]])
+  expect(clear(true)).toBe(null)
+  expect(given.length).toBe(2)
+  await draw([[500, 600], [500, 700]], {}, false)
+  clear(false)
+  expect(given[2]).toEqual([[500, 600, 500, 700]])
 })
 
 test("undo with the pen down takes the stroke before, and leaves the one in progress", async app => {

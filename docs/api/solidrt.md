@@ -194,7 +194,10 @@ or when the texture cannot be read.
 ```ts
 function createTabletInk(): {
   push: (samples: PenSample[]) => void;
-  clear: (area?: Rect | Rect[]) => Rect | null;
+  clear: (which?: 
+     | Rect
+     | Rect[]
+    | ((chunks: Chunk[]) => boolean)) => Rect | null;
   undo: () => Rect | null;
   redo: () => Rect | null;
   canUndo: SourceAccessor<boolean>;
@@ -215,7 +218,7 @@ from link callbacks and event handlers.
 | Name | Type | Description |
 | ------ | ------ | ------ |
 | `push()` | (`samples`: [`PenSample`](protocol.md#pensample)[]) => `void` | Adds the samples that are ink. Use the `ink` of `PenRouter`, or all samples if the page has no targets. |
-| `clear()` | (`area?`: [`Rect`](protocol.md#rect) \| [`Rect`](protocol.md#rect)[]) => [`Rect`](protocol.md#rect) \| `null` | Removes all strokes. If you give `area`, removes only the strokes that start in it, also their parts outside it. The other strokes keep their undo and redo. Returns the area that the server's ink of the removed strokes can have changed, for `requestPush`. It can be larger than `area`. Returns `null` when there is no such area. A removed stroke that is in progress continues from its next sample. You cannot undo a clear: the removed strokes are not in `undo()` and `redo()`. |
+| `clear()` | (`which?`: \| [`Rect`](protocol.md#rect) \| [`Rect`](protocol.md#rect)[] \| ((`chunks`: [`Chunk`](strokes.md#chunk)[]) => `boolean`)) => [`Rect`](protocol.md#rect) \| `null` | Removes all strokes, or only the strokes that `which` selects. The other strokes keep their undo and redo. If `which` is a rectangle or a list of rectangles, removes the strokes that start in it, also their parts outside it. If `which` is a function, removes the strokes for which it returns `true`. Use a function if your page moves the ink, for example when it scrolls. The function gets the chunks of one stroke, in drawing order. They are the same objects as in `finished`. It also gets the strokes that `undo()` removed, which are not in `finished`. For the stroke in progress, the last chunk is the chunk in progress, which is not in `finished`. `clear()` calls the function one time for each stroke that has chunks, before it removes a stroke. Thus, if the function throws an error, nothing changes. Returns the area that the server's ink of the removed strokes can have changed, for `requestPush`. It can be larger than the rectangles. Returns `null` when there is no such area. A removed stroke that is in progress continues from its next sample. You cannot undo a clear: the removed strokes are not in `undo()` and `redo()`. |
 | `undo()` | () => [`Rect`](protocol.md#rect) \| `null` | Removes the last completed stroke, also if it is a stroke of the eraser. Returns its area, for `requestPush`. Returns `null` when there is no stroke to undo. |
 | `redo()` | () => [`Rect`](protocol.md#rect) \| `null` | Puts back the last stroke that `undo()` removed. Returns its area, for `requestPush`. Returns `null` when there is no stroke to put back. When a new stroke is complete, you cannot redo the older ones. |
 | `canUndo` | `SourceAccessor`\<`boolean`\> | A signal that is `true` when `undo()` can remove a stroke. |
@@ -269,7 +272,10 @@ function createTabletInput<Id extends string>(options: TabletInputOptions<Id>): 
   finished: SourceAccessor<Chunk[]>;
   live: SourceAccessor<Chunk | null>;
   hover: SourceAccessor<Hover | null>;
-  clear: (area?: Rect | Rect[]) => Rect | null;
+  clear: (which?: 
+     | Rect
+     | Rect[]
+    | ((chunks: Chunk[]) => boolean)) => Rect | null;
   undo: () => Rect | null;
   redo: () => Rect | null;
   canUndo: SourceAccessor<boolean>;
@@ -301,7 +307,7 @@ component unmounts, the link keeps the last ink area.
 | `finished` | `SourceAccessor`\<[`Chunk`](strokes.md#chunk)[]\> | `ink.finished` | A signal with the completed chunks. Give it to `Strokes`, for the tablet and for a window. |
 | `live` | `SourceAccessor`\<[`Chunk`](strokes.md#chunk) \| `null`\> | `ink.live` | A signal with the chunk in progress, or `null`. Give it to `Strokes` in a window only. |
 | `hover` | `SourceAccessor`\<[`Hover`](strokes.md#hover) \| `null`\> | `ink.hover` | A signal with the hover position of the pen, or `null`. Give it to `Strokes` in a window only. |
-| `clear()` | (`area?`: [`Rect`](protocol.md#rect) \| [`Rect`](protocol.md#rect)[]) => [`Rect`](protocol.md#rect) \| `null` | `ink.clear` | Removes all strokes, or only the strokes that start in the area that you give, in the viewer's pixels. Returns the area to push to the tablet with `requestPush`, or `null` when there was no ink. A stroke in progress stays ink, as on the server, also when it then crosses a target. Removes all strokes. If you give `area`, removes only the strokes that start in it, also their parts outside it. The other strokes keep their undo and redo. Returns the area that the server's ink of the removed strokes can have changed, for `requestPush`. It can be larger than `area`. Returns `null` when there is no such area. A removed stroke that is in progress continues from its next sample. You cannot undo a clear: the removed strokes are not in `undo()` and `redo()`. |
+| `clear()` | (`which?`: \| [`Rect`](protocol.md#rect) \| [`Rect`](protocol.md#rect)[] \| ((`chunks`: [`Chunk`](strokes.md#chunk)[]) => `boolean`)) => [`Rect`](protocol.md#rect) \| `null` | `ink.clear` | Removes all strokes, or only the strokes that you select: with the area where they start, in the viewer's pixels, or with a function that gets the chunks of a stroke. Returns the area to push to the tablet with `requestPush`, or `null` when there was no ink. A stroke in progress stays ink, as on the server, also when it then crosses a target. Removes all strokes, or only the strokes that `which` selects. The other strokes keep their undo and redo. If `which` is a rectangle or a list of rectangles, removes the strokes that start in it, also their parts outside it. If `which` is a function, removes the strokes for which it returns `true`. Use a function if your page moves the ink, for example when it scrolls. The function gets the chunks of one stroke, in drawing order. They are the same objects as in `finished`. It also gets the strokes that `undo()` removed, which are not in `finished`. For the stroke in progress, the last chunk is the chunk in progress, which is not in `finished`. `clear()` calls the function one time for each stroke that has chunks, before it removes a stroke. Thus, if the function throws an error, nothing changes. Returns the area that the server's ink of the removed strokes can have changed, for `requestPush`. It can be larger than the rectangles. Returns `null` when there is no such area. A removed stroke that is in progress continues from its next sample. You cannot undo a clear: the removed strokes are not in `undo()` and `redo()`. |
 | `undo()` | () => [`Rect`](protocol.md#rect) \| `null` | `ink.undo` | Removes the last completed stroke, also if it is a stroke of the eraser. Returns the area to push to the tablet with `requestPush`, or `null` when there is no stroke to undo. You cannot undo `clear()`. Removes the last completed stroke, also if it is a stroke of the eraser. Returns its area, for `requestPush`. Returns `null` when there is no stroke to undo. |
 | `redo()` | () => [`Rect`](protocol.md#rect) \| `null` | `ink.redo` | Puts back the last stroke that `undo()` removed. Returns the area to push to the tablet with `requestPush`, or `null` when there is no stroke to put back. When a new stroke is complete, you cannot redo the older ones. Puts back the last stroke that `undo()` removed. Returns its area, for `requestPush`. Returns `null` when there is no stroke to put back. When a new stroke is complete, you cannot redo the older ones. |
 | `canUndo` | `SourceAccessor`\<`boolean`\> | `ink.canUndo` | A signal that is `true` when `undo()` can remove a stroke. |

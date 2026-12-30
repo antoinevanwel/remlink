@@ -299,6 +299,27 @@ mirror.requestPush(input.clear({ x: 40, y: 1200, w: 1324, h: 460 }))
 - The same rule applies to the eraser. If a stroke of the eraser starts in the
   box and goes into a different box, the ink that it erased there comes back.
 
+If your page moves the ink, for example when it scrolls, the place where a stroke
+started does not show where the stroke is now. Then give a function to `clear()`.
+It gets the chunks of one stroke, and returns `true` to remove the stroke:
+
+```ts
+import type { Chunk } from "remlink/strokes"
+
+// The ink of each note. Your app fills it from `input.finished()`.
+let noteOf = new WeakMap<Chunk, string>()
+
+mirror.requestPush(input.clear(chunks => chunks.some(chunk => noteOf.get(chunk) === "note-1")))
+```
+
+- The chunks are the same objects as in `finished()`. Thus, you can use them as
+  keys.
+- The function also gets the strokes that `undo()` removed. They are not in
+  `finished()`. Keep your data about them, or `redo()` can bring them back after
+  the clear.
+- For the stroke in progress, the last chunk is the chunk in progress. It is not
+  in `finished()`. Thus, your app usually has no data about it.
+
 For a page without buttons, or with its own routing, use
 [`createTabletInk`](api/solidrt.md#createtabletink) instead. Give it the ink samples
 yourself. For a landscape page, first convert them with `penToViewer`.
