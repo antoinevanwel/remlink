@@ -1,5 +1,6 @@
 # remlink
 
+[![tests](https://github.com/antoinevanwel/remlink/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/antoinevanwel/remlink/actions/workflows/tests.yml)
 [![Made for SolidRT](https://solidrt.com/badge/made-for-solidrt.svg)](https://solidrt.com)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 

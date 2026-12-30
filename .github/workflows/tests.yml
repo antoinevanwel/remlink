@@ -1,0 +1,75 @@
+name: tests
+
+# Runs all tests and type checks of DEVELOPMENT.md, "Test and check". The badge
+# in the README shows the result for main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # The SolidRT module contains the server, which is not in git. The cache
+      # is the one of device.yml.
+      - name: Cache reMarkable SDK
+        id: sdk-cache
+        uses: actions/cache@v6
+        with:
+          path: device/sdk
+          key: remarkable-sdk-${{ runner.os }}-${{ hashFiles('device/sdk.sh') }}
+
+      - name: Install reMarkable SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: sh device/sdk.sh
+
+      - name: Build server
+        run: sh device/build.sh
+
+      # Mesa: the SolidRT tests need OpenGL ES, but no display and no GPU.
+      # sshd: some tests connect to a real SSH server.
+      - name: Install Mesa and sshd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgles2 libgl1-mesa-dri openssh-server
+
+      - uses: oven-sh/setup-bun@v2
+
+      - run: bun install --frozen-lockfile
+
+      - name: Test the library
+        run: bun test
+
+      - name: Check the types of the library
+        if: ${{ !cancelled() }}
+        run: bun run check
+
+      - name: Check the types of the SolidRT module
+        if: ${{ !cancelled() }}
+        run: bun run check:solidrt
+
+      # Mesa's default without a GPU, llvmpipe, blends pixels next to each other
+      # where a GPU reads one, and the mirror tests compare those pixels.
+      # softpipe is exact, but takes minutes for the ink tests.
+      - name: Test the SolidRT module
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          for file in tests/*.test.tsx; do
+            driver=llvmpipe
+            if [ "$file" = tests/mirror.test.tsx ]; then driver=softpipe; fi
+            GALLIUM_DRIVER=$driver bunx sol test "$file" || failed=1
+          done
+          exit $failed

@@ -65,6 +65,11 @@ bun run check:solidrt   # check the types of the SolidRT module
 bun run docs:api        # write docs/api/ again
 ```
 
+GitHub runs the tests and the type checks for each push to `main` and for each
+pull request (`.github/workflows/tests.yml`). The badge in the README shows the
+result for `main`. A release does not wait for the tests, so run them before you
+add the tag.
+
 ## Rules for changes
 
 - If you change a public function, type or comment, run `bun run docs:api`. Do
