@@ -1,5 +1,8 @@
 # remlink
 
+[![Made for SolidRT](https://solidrt.com/badge/made-for-solidrt.svg)](https://solidrt.com)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Use a reMarkable 2 as a pen tablet and a second screen for your app.
 
 - **Pen input:** position, pressure, tilt, hover and eraser.
