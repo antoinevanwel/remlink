@@ -3,8 +3,6 @@
 
 #include <QDebug>
 
-#include <sys/ioctl.h>
-
 namespace {
 constexpr int kMaxSlots = 256;  // TOUCH carries the slot in a u8
 }
@@ -23,12 +21,9 @@ TouchReader::TouchReader(const QString &device, QSize screen, const QString &map
 }
 
 void TouchReader::readState() {
-    // EVIOCGMTSLOTS: an event code in, its value in every slot out.
-    std::vector<int32_t> request(1 + m_slots.size());
     auto read = [&](int code, int Slot::*field) {
-        request[0] = code;
-        if (ioctl(fd(), EVIOCGMTSLOTS(request.size() * sizeof(int32_t)), request.data()) < 0) return;
-        for (size_t i = 0; i < m_slots.size(); ++i) m_slots[i].*field = request[1 + i];
+        const std::vector<int32_t> values = slotValues(code);
+        for (size_t i = 0; i < m_slots.size() && i < values.size(); ++i) m_slots[i].*field = values[i];
     };
     read(ABS_MT_TRACKING_ID, &Slot::trackingId);
     read(ABS_MT_POSITION_X, &Slot::x);
